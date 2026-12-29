@@ -77,6 +77,19 @@ This repository is public, so its code, history, workflow logs and artifacts are
 - Telegram errors are rewritten, because the bot token is part of the request URL.
 - Workflows have read-only permissions, and actions are pinned to exact commits.
 
+## Keeping costs under control
+
+- **Who can spend:** only the weekly schedule and people with write access to this repository can
+  start a run that uses the API key. The bot sends messages to one chat and never reads any, so
+  people in the chat can't trigger a paid call. A fork doesn't get the secrets.
+- **Limit per run:** a digest stops before it could spend more than $1.00. Change that with a
+  repository variable named `MAX_USD_PER_RUN`. Calls it didn't reach are scored next time, and the
+  message says how many are left. The evaluation has its own limit, `--max-usd`, of $4.00.
+- **Usage:** each message ends with the number of API calls and their estimated cost.
+- **The hard stop:** these limits are estimates made by this code. Also set a monthly
+  [spend limit in the Claude Console](https://platform.claude.com/settings/spend-limits), which
+  applies even if the key leaks.
+
 ## Try it locally
 
 This uses a made-up association, `profile.example.md`, and prints the digest without sending it.

@@ -90,7 +90,7 @@ def run(monkeypatch, tmp_path):
         {"BDNS": broken, "UE": lambda today, seen: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
-    monkeypatch.setattr(scoring, "score_call", lambda client, profile, c, today: verdicts[c.id])
+    monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, today: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     return path, sent, monkeypatch
 

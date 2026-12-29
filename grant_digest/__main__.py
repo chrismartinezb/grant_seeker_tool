@@ -8,6 +8,8 @@ import anthropic
 import requests
 
 from . import bdns, eu, scoring, state, telegram
+from .models import Call
+from .usage import Budget, LimitReached, limit_from_env
 
 SOURCES = {"BDNS": bdns.fetch_open_calls, "UE": eu.fetch_open_calls}
 
@@ -20,6 +22,11 @@ def load_profile() -> str:
     if os.environ.get("GITHUB_ACTIONS"):
         sys.exit("The ORG_PROFILE secret is missing.")
     return Path(os.environ.get("PROFILE_PATH", "profile.example.md")).read_text(encoding="utf-8")
+
+
+def soonest_first(call: Call) -> str:
+    """Deadlines given only as text come first, because they are often short."""
+    return call.deadline if call.deadline[:4].isdigit() else ""
 
 
 def main() -> None:
@@ -38,6 +45,7 @@ def main() -> None:
         sys.exit("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.")
 
     profile = load_profile()
+    budget = Budget(limit_from_env())
     client = anthropic.Anthropic()
     seen = state.load(args.state)
     today = date.today()
@@ -58,9 +66,22 @@ def main() -> None:
             telegram.send(token, chat_id, telegram.build_messages([], problems))
         sys.exit("Every source failed.")
 
-    matches, checked, unscored = [], set(), 0
-    for call in calls:
-        verdict = scoring.score_call(client, profile, call, today)
+    matches, checked, unscored, stopped = [], set(), 0, None
+    calls.sort(key=soonest_first)
+    for position, call in enumerate(calls):
+        try:
+            verdict = scoring.score_call(client, budget, profile, call, today)
+        except (LimitReached, anthropic.APIError) as error:
+            # Calls not reached stay out of the saved list, so the next run scores them.
+            stopped, left = error, len(calls) - position
+            why = (
+                f"se alcanzó el límite de gasto de ${budget.limit:.2f}"
+                if isinstance(error, LimitReached)
+                else "falló el servicio de IA"
+            )
+            problems.append(f"Quedan {left} convocatorias para la próxima vez: {why}.")
+            print(f"Stopped early ({type(error).__name__}), {left} calls left for next time")
+            break
         if verdict is None:
             unscored += 1
             continue
@@ -71,7 +92,8 @@ def main() -> None:
         problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
     print(f"Scored {len(checked)} calls, {unscored} could not be scored")
 
-    messages = telegram.build_messages(matches, problems)
+    usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
+    messages = telegram.build_messages(matches, problems, usage)
     if args.dry_run:
         print("\n\n".join(messages))
         return
@@ -79,6 +101,8 @@ def main() -> None:
     # Saved only after sending, so a failed send is repeated next time.
     state.save(args.state, seen | checked)
     print("Digest sent")
+    if stopped and not checked:
+        sys.exit("No call could be scored.")
 
 
 if __name__ == "__main__":

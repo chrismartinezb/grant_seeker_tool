@@ -7,6 +7,7 @@ from anthropic.types import ParsedMessage
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import Call
+from .usage import Budget
 
 MODEL = "claude-sonnet-5"
 MIN_SCORE = 6  # calls scoring this or more are sent
@@ -40,9 +41,15 @@ class Verdict(BaseModel):
 
 
 def ask(
-    client: anthropic.Anthropic, profile: str, call: Call, today: date, model: str = MODEL
+    client: anthropic.Anthropic,
+    budget: Budget,
+    profile: str,
+    call: Call,
+    today: date,
+    model: str = MODEL,
 ) -> ParsedMessage[Verdict]:
-    return client.messages.parse(
+    return budget.parse(
+        client,
         model=model,
         max_tokens=4000,
         system=INSTRUCTIONS.format(profile=profile),
@@ -60,11 +67,11 @@ def ask(
 
 
 def score_call(
-    client: anthropic.Anthropic, profile: str, call: Call, today: date
+    client: anthropic.Anthropic, budget: Budget, profile: str, call: Call, today: date
 ) -> Verdict | None:
     """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
     try:
-        response = ask(client, profile, call, today)
+        response = ask(client, budget, profile, call, today)
     except ValidationError:
         return None
     return response.parsed_output if response.stop_reason == "end_turn" else None

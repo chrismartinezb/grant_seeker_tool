@@ -13,6 +13,7 @@ import csv
 import json
 import math
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -26,17 +27,10 @@ from pydantic import ValidationError
 from evals import judge
 from grant_digest import scoring
 from grant_digest.models import Call
+from grant_digest.usage import PRICES, Budget, LimitReached, cost_of
 
 HERE = Path(__file__).parent
 PROFILE = HERE.parent / "profile.example.md"
-
-# USD per million tokens (input, output), checked December 2026.
-PRICES = {
-    "claude-sonnet-5": (2.00, 10.00),
-    "claude-sonnet-5-6": (2.00, 10.00),
-    "claude-opus-5-6": (4.00, 20.00),
-    "claude-haiku-5-5": (0.10, 0.50),
-}
 
 BASELINE_WORDS = re.compile(
     r"clima|ambiental|sostenib|sensibiliz|divulga|comunicaci"
@@ -68,21 +62,21 @@ def run_baseline(cases: list[dict]) -> Result:
     return Result("Keyword baseline", [[bool(BASELINE_WORDS.search(c["title"])) for c in cases]])
 
 
-def run_model(client: anthropic.Anthropic, model: str, cases: list[dict], runs: int) -> Result:
+def run_model(
+    client: anthropic.Anthropic, budget: Budget, model: str, cases: list[dict], runs: int
+) -> Result:
     profile = PROFILE.read_text(encoding="utf-8")
-    price_in, price_out = PRICES[model]
 
     def decide(case: dict) -> tuple[bool | None, float, float, str]:
         started = time.perf_counter()
         try:
             reply = scoring.ask(
-                client, profile, to_call(case), date.fromisoformat(case["today"]), model
+                client, budget, profile, to_call(case), date.fromisoformat(case["today"]), model
             )
         except ValidationError:
             return None, 0.0, time.perf_counter() - started, ""
         took = time.perf_counter() - started
-        usage = reply.usage
-        cost = (usage.input_tokens * price_in + usage.output_tokens * price_out) / 1e6
+        cost = cost_of(model, reply.usage)
         if reply.stop_reason != "end_turn" or reply.parsed_output is None:
             return None, cost, took, ""
         verdict = reply.parsed_output
@@ -171,36 +165,50 @@ def save_for_people(path: Path, graded: dict[str, list[judge.Graded]], cases: li
                 )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="evals.run")
-    parser.add_argument("--models", nargs="*", default=[scoring.MODEL], choices=sorted(PRICES))
-    parser.add_argument("--runs", type=int, default=3, help="repeats per model")
-    parser.add_argument("--judge", action="store_true", help="grade the written reasons too")
-    parser.add_argument("--sheet", type=Path, help="with --judge, save a CSV for a person to grade")
-    args = parser.parse_args()
-    if args.judge and not args.models:
-        parser.error("--judge needs at least one model")
-
+def evaluate(args: argparse.Namespace, budget: Budget) -> None:
     cases = load_cases()
     results = [run_baseline(cases)]
     if args.models:
         client = anthropic.Anthropic()
-        results += [run_model(client, model, cases, args.runs) for model in args.models]
+        results += [run_model(client, budget, model, cases, args.runs) for model in args.models]
     print(report(results, cases))
 
     if args.judge:
         profile = PROFILE.read_text(encoding="utf-8")
         by_id = {c["id"]: (to_call(c), c["today"]) for c in cases}
         checks = judge.load_checks()
-        check_grades = judge.grade_all(client, profile, [(c["id"], c["reason"]) for c in checks], by_id)
+        check_grades = judge.grade_all(
+            client, budget, profile, [(c["id"], c["reason"]) for c in checks], by_id
+        )
         graded = {
-            r.name: judge.grade_all(client, profile, list(r.reasons.items()), by_id)
+            r.name: judge.grade_all(client, budget, profile, list(r.reasons.items()), by_id)
             for r in results
             if r.reasons
         }
         print("\n" + judge.report(checks, check_grades, graded, interval))
         if args.sheet:
             save_for_people(args.sheet, graded, cases)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="evals.run")
+    parser.add_argument("--models", nargs="*", default=[scoring.MODEL], choices=sorted(PRICES))
+    parser.add_argument("--runs", type=int, default=3, help="repeats per model")
+    parser.add_argument("--max-usd", type=float, default=4.0, help="stop before spending more")
+    parser.add_argument("--judge", action="store_true", help="grade the written reasons too")
+    parser.add_argument("--sheet", type=Path, help="with --judge, save a CSV for a person to grade")
+    args = parser.parse_args()
+    if args.judge and not args.models:
+        parser.error("--judge needs at least one model")
+
+    budget = Budget(args.max_usd)
+    try:
+        evaluate(args, budget)
+    except LimitReached as error:
+        # A partly finished comparison would mislead, so that part is not reported.
+        sys.exit(f"Stopped at {error}. The unfinished part is not reported; raise --max-usd to finish.")
+    finally:
+        print(f"\nUsed {budget.calls} paid calls, about ${budget.spent:.2f}.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,86 @@
+from types import SimpleNamespace
+
+import anthropic
+import pytest
+
+from grant_digest import usage
+from tests.test_digest import call, run  # noqa: F401  (run is a fixture)
+
+REQUEST = {"model": "claude-sonnet-5", "max_tokens": 4000, "system": "s", "messages": []}
+
+
+def client(output_tokens=100_000):
+    reply = SimpleNamespace(usage=SimpleNamespace(input_tokens=0, output_tokens=output_tokens))
+    return SimpleNamespace(messages=SimpleNamespace(parse=lambda **_: reply))
+
+
+def test_budget_adds_up_and_refuses_before_the_limit():
+    budget = usage.Budget(2.03)
+    budget.parse(client(), **REQUEST)  # $1.00
+    budget.parse(client(), **REQUEST)  # $1.00, and the next could cost over $0.04
+    with pytest.raises(usage.LimitReached):
+        budget.parse(client(), **REQUEST)
+    assert (budget.calls, round(budget.spent, 2)) == (2, 2.0)
+
+
+def test_calls_in_progress_count_towards_the_limit():
+    budget = usage.Budget(0.08)
+
+    def parse(**_):  # a second call starts while the first is still running
+        with pytest.raises(usage.LimitReached):
+            budget.parse(client(1), **REQUEST)
+        return client(1).messages.parse()
+
+    budget.parse(SimpleNamespace(messages=SimpleNamespace(parse=parse)), **REQUEST)
+    assert budget.calls == 1
+    budget.parse(client(1), **REQUEST)  # the reserve was released
+
+
+def test_a_limit_that_would_never_stop_is_refused():
+    with pytest.raises(ValueError):
+        usage.Budget(float("nan"))
+
+
+@pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
+def test_bad_limits_are_refused(monkeypatch, text):
+    monkeypatch.setenv("MAX_USD_PER_RUN", text)
+    with pytest.raises(SystemExit):
+        usage.limit_from_env()
+
+
+def test_unset_repository_variable_means_the_default(monkeypatch):
+    monkeypatch.setenv("MAX_USD_PER_RUN", "")
+    assert usage.limit_from_env() == usage.DEFAULT_LIMIT_USD
+
+
+API_DOWN = anthropic.APIConnectionError(request=None)
+
+
+@pytest.mark.parametrize("error, text", [(usage.LimitReached("x"), "límite"), (API_DOWN, "falló")])
+def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F811
+    from grant_digest import __main__ as cli
+    from grant_digest import scoring, state
+
+    path, sent, monkeypatch = run
+    answers = iter([scoring.Verdict(score=9, reason="encaja")])
+
+    def score(*_):
+        for answer in answers:
+            return answer
+        raise error
+
+    monkeypatch.setattr(scoring, "score_call", score)
+    cli.main()
+    assert state.load(path) == {"eu:1"}
+    assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
+    assert "Uso de IA" in sent[0]
+
+
+def test_soonest_deadline_is_scored_first():
+    from dataclasses import replace
+
+    from grant_digest.__main__ import soonest_first
+
+    dates = ["2027-03-01", "20 días hábiles", "2027-01-01"]
+    ordered = sorted((replace(call(), deadline=d) for d in dates), key=soonest_first)
+    assert [c.deadline for c in ordered] == ["20 días hábiles", "2027-01-01", "2027-03-01"]

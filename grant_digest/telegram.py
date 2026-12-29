@@ -23,7 +23,9 @@ def format_match(call: Call, verdict: Verdict) -> str:
     )
 
 
-def build_messages(matches: list[tuple[Call, Verdict]], problems: list[str]) -> list[str]:
+def build_messages(
+    matches: list[tuple[Call, Verdict]], problems: list[str], usage: str = ""
+) -> list[str]:
     if matches:
         header = f"<b>Convocatorias de la semana: {len(matches)}</b>"
     else:
@@ -33,6 +35,8 @@ def build_messages(matches: list[tuple[Call, Verdict]], problems: list[str]) -> 
     if matches:
         blocks.append("Comprueba siempre las bases oficiales antes de solicitar.")
     blocks += [f"⚠️ {escape(p)}" for p in problems]
+    if usage:
+        blocks.append(f"<i>{escape(usage)}</i>")
 
     messages = [""]
     for block in blocks:

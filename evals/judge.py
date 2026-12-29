@@ -18,6 +18,7 @@ import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
 from grant_digest.models import Call
+from grant_digest.usage import Budget
 
 # Not one of the models normally being graded, so it isn't marking its own work.
 JUDGE_MODEL = "claude-opus-5-6"
@@ -73,10 +74,16 @@ def load_checks() -> list[dict]:
 
 
 def grade_reason(
-    client: anthropic.Anthropic, profile: str, call: Call, today: str, reason: str
+    client: anthropic.Anthropic,
+    budget: Budget,
+    profile: str,
+    call: Call,
+    today: str,
+    reason: str,
 ) -> Grade | None:
     try:
-        reply = client.messages.parse(
+        reply = budget.parse(
+            client,
             model=JUDGE_MODEL,
             max_tokens=8000,
             output_config={"effort": "medium"},
@@ -100,6 +107,7 @@ def grade_reason(
 
 def grade_all(
     client: anthropic.Anthropic,
+    budget: Budget,
     profile: str,
     reasons: list[tuple[str, str]],
     calls: dict[str, tuple[Call, str]],
@@ -107,7 +115,7 @@ def grade_all(
     def one(item: tuple[str, str]) -> Graded:
         call_id, reason = item
         call, today = calls[call_id]
-        return Graded(call_id, reason, grade_reason(client, profile, call, today, reason))
+        return Graded(call_id, reason, grade_reason(client, budget, profile, call, today, reason))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(one, reasons))
