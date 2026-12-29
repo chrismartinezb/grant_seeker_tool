@@ -27,8 +27,8 @@ People make every decision. The tool only finds and explains calls.
 - **Small on purpose.** No server, database, vector store or agent framework: a scheduled GitHub
   Actions job, a CSV history and a few Python modules.
 
-**Stack:** Python 3.13 · Claude API with structured outputs (Pydantic) · GitHub Actions · Telegram
-Bot API · Google Sheets API · pypdf · pytest
+**Stack:** Python 3.13 · Claude API with structured outputs (Pydantic) and prompt caching · GitHub
+Actions · Telegram Bot API · Google Sheets API · pypdf · pytest
 
 ## Architecture
 
@@ -78,15 +78,33 @@ flowchart LR
         job["Weekly GitHub Actions job"]
         data[("History and saved details")]
         secrets["Encrypted secrets<br/>keys and profile"]
+        mail["Issue with the digest<br/>emailed by GitHub"]
     end
 
     code -- checked out at run time --> job
     secrets --> job
     job <--> data
+    job --> mail
     job --> claude["Claude API"]
     job --> chat["Telegram"]
     job <-- short-lived token, no stored key --> sheets["Google Sheets"]
 ```
+
+### The two repositories
+
+This repository is the tool. A second, private one runs it: it holds the schedule, the secrets and
+everything the tool has found. Each Monday its workflow checks out this repository's `main` branch,
+runs `python -m grant_digest`, and commits the results back to itself. So merging here is deploying.
+
+The association's copy starts from [`deploy/digest.yml`](deploy/digest.yml) and adds:
+
+- **Email:** after a digest, a script turns what was just sent into a GitHub issue, which GitHub
+  emails. It compares the new history with the last committed one, and words the details with the
+  same code as Telegram (`guide.sections`).
+- **Feedback sheet upkeep:** manual, free runs that test the connection or import earlier answers.
+
+The private side therefore relies on `history.csv`, `guides.json` and `guide.sections`. A change to
+any of them here has to be checked there.
 
 ## Design decisions
 
@@ -98,12 +116,14 @@ flowchart LR
 | Quotes verified by code | An invented requirement is the costliest mistake | Proves the quote exists, not that it was understood |
 | Feedback as examples, not training | A few answers can't train a model, and this needs no infrastructure | Its effect on scores is not measured yet |
 | Scheduled job, CSV history | Nothing to host or maintain | Not built for many users |
+| Public code, private runner | The code can be shown while the data stays closed | No staging step: `main` is what runs |
 
 ## Code map
 
 | Module in `grant_digest/` | Responsibility |
 |---|---|
 | `__main__.py` | Runs one check from collection to sending |
+| `profile.py` | Search words and applicant types read from the profile |
 | `bdns.py`, `eu.py` | Portal clients, with retries and paging |
 | `prefilter.py` | Title rules that drop calls before scoring |
 | `scoring.py` | Prompt, concurrent scoring and fingerprint |
@@ -111,6 +131,7 @@ flowchart LR
 | `guide.py` | Writes the details and verifies the quotes |
 | `usage.py` | Prices and the spending limit |
 | `state.py`, `timing.py` | History, and what is due when |
+| `editions.py` | Recognises the next edition of a grant that came too late |
 | `feedback.py` | The optional Google Sheet |
 | `private_funders.py` | The hand-checked funder list |
 | `telegram.py` | Builds and sends the messages |
@@ -324,7 +345,8 @@ This repository is public, so its code, history, workflow logs and artifacts are
   copied next to the history.
 - Telegram errors are rewritten, because the bot token is part of the request URL.
 - Workflows here have read-only permissions. The private one can write only to its own repository,
-  to save the history. Actions are pinned to exact commits.
+  to save the history and, in the association's copy, to open the issue that is emailed. Actions are
+  pinned to exact commits.
 
 ## Keeping costs under control
 
