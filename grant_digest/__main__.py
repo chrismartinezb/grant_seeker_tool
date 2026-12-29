@@ -61,7 +61,7 @@ def main() -> None:
 
     matches, checked, unscored = [], set(), 0
     for call in calls:
-        verdict = scoring.score_call(client, profile, call)
+        verdict = scoring.score_call(client, profile, call, today)
         if verdict is None:
             unscored += 1
             continue

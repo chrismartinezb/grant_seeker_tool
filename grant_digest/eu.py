@@ -87,11 +87,14 @@ def to_call(result: dict, today: date) -> Call | None:
     deadline = next_deadline(metadata, today)
     if not identifier or not deadline:
         return None
+    title = _first(metadata, "title")
+    if title in ("", identifier):  # some topics only repeat their identifier
+        title = _first(metadata, "callTitle") or identifier
     programme = _first(metadata, "frameworkProgramme")
     return Call(
         id=f"eu:{identifier}",
         source=SOURCE,
-        title=_first(metadata, "title") or result.get("summary") or identifier,
+        title=title,
         link=PUBLIC_PAGE.format(identifier.lower()),
         deadline=deadline,
         details="\n".join(

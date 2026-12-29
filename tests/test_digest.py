@@ -49,6 +49,11 @@ def test_eu_uses_next_deadline_and_drops_past_calls():
     assert eu.to_call(result("2026-01-01T00:00"), TODAY) is None
 
 
+def test_eu_falls_back_to_the_call_title():
+    metadata = {"identifier": ["X"], "title": ["X"], "callTitle": ["Real title"], "deadlineDate": ["2027-01-01"]}
+    assert eu.to_call({"metadata": metadata}, TODAY).title == "Real title"
+
+
 def test_messages_are_escaped_ranked_and_split():
     matches = [(call(n, "<b>&" + "x" * 290), Verdict(score=6 + n % 3, reason="r" * 400)) for n in range(20)]
     messages = telegram.build_messages(matches, [])
@@ -85,7 +90,7 @@ def run(monkeypatch, tmp_path):
         {"BDNS": broken, "UE": lambda today, seen: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
-    monkeypatch.setattr(scoring, "score_call", lambda client, profile, c: verdicts[c.id])
+    monkeypatch.setattr(scoring, "score_call", lambda client, profile, c, today: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     return path, sent, monkeypatch
 

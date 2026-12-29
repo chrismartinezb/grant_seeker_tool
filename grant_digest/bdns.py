@@ -119,6 +119,7 @@ def to_call(number: str, detail: dict) -> Call:
                 f"Funding body: {body.get('nivel3') or body.get('nivel2') or ''}",
                 f"Sector: {names('sectores')}",
                 f"Eligible applicants: {names('tiposBeneficiarios')}",
+                f"Published: {detail.get('fechaRecepcion') or 'unknown'}",
                 f"Total budget (EUR): {detail.get('presupuestoTotal') or 'unknown'}",
             ]
         ),
