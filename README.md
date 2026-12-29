@@ -93,12 +93,18 @@ The evaluation uses the same prompt and score threshold as the digest. It report
 - **Consistency:** how often three repeated runs give the same answer.
 - **Cost and speed** for each model.
 
-| System | Precision | Recall |
-|---|---|---|
-| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) |
+| System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |
+|---|---|---|---|---|---|
+| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
+| Claude Sonnet 5 (used by the digest) | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
+| Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
 
-Brackets show 95% intervals, which are wide because the set is small. Model results will be added
-after the first real run.
+Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
+worth sending, one call moves recall by 17 points, so this does not show which model is better.
+
+Both models beat the keyword baseline on precision, but neither finds enough: Sonnet misses three
+of the six calls and Haiku two. Both miss a public science communication call and the LIFE call on
+nature governance. Sonnet also misses the LIFE call on climate governance.
 
 ### An AI judge for the written reasons
 
@@ -113,6 +119,17 @@ A judge can be wrong too, so it is tested in two ways. It first grades 16 reason
 `evals/judge_checks.jsonl` whose right answers are known, half of them written to fail. Then a
 person can grade the same reasons in a spreadsheet, and the tool reports the agreement and
 Cohen's kappa, which discounts agreement by luck.
+
+| Model | Grounded | Useful |
+|---|---|---|
+| Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
+
+The judge got all 16 known answers right on both questions. **About one reason in three states
+something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
+its own residents, or that a large programme only allows a small association as a minor partner.
+These are often reasonable guesses, but read the official text before relying on a reason. No person
+has checked the judge's grades yet.
 
 ```bash
 python -m evals.run --models claude-sonnet-5 claude-haiku-5-5 --judge --sheet reasons.csv
