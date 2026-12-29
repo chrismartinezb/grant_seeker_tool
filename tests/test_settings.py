@@ -1,0 +1,126 @@
+from types import SimpleNamespace
+
+import pytest
+
+from grant_digest import __main__ as cli
+from grant_digest import scoring, settings, state, telegram, usage
+from grant_digest.settings import Settings
+from tests.test_digest import TODAY, call, run  # noqa: F401  (run is a fixture)
+
+PIN = "Quiénes somos: PRIVATE-ABOUT\nQué buscamos:\n- podcasts\n- PRIVATE-TOPIC"
+TERMS = settings.SearchTerms(bdns=["podcast ambiental"], eu="podcast youth")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (PIN, Settings("PRIVATE-ABOUT", "- podcasts\n- PRIVATE-TOPIC")),
+        ("📌 QUE BUSCAMOS\nteatro", Settings(looking_for="teatro")),
+        ("Que\u0301 buscamos: teatro", Settings(looking_for="teatro")),  # accent typed separately
+        ("Reunión el martes. Ya sabéis qué buscamos.", None),
+        ("Qué buscamos:", None),
+        ("", None),
+    ],
+)
+def test_only_the_two_headings_are_read(text, expected):
+    assert settings.parse(text) == expected
+
+
+@pytest.mark.parametrize(
+    "kind, message, allowed",
+    [
+        ("private", {"from": {"id": 5}}, True),
+        ("private", {"from": {"id": 99}}, False),  # for example, the bot itself
+        ("supergroup", {"from": {"id": 7}}, True),
+        ("supergroup", {"from": {"id": 8}}, False),
+        ("supergroup", {"from": {"id": 7}, "sender_chat": {"id": 5}}, True),  # anonymous admin
+        ("supergroup", {"from": {"id": 7}, "sender_chat": {"id": 6}}, False),  # another channel
+    ],
+)
+def test_only_admins_can_change_the_search(monkeypatch, kind, message, allowed):
+    answers = {
+        "getChat": {"id": 5, "type": kind, "pinned_message": {"text": PIN, **message}},
+        "getChatAdministrators": [{"user": {"id": 7}}],
+    }
+    monkeypatch.setattr(telegram, "_request", lambda token, method, payload: {"result": answers[method]})
+    assert telegram.pinned_message("t", "5") == (PIN, allowed)
+
+
+def pin(monkeypatch, text, allowed=True):
+    monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: (text, allowed))
+    monkeypatch.setattr(
+        settings, "search_terms", lambda client, budget, wanted: TERMS if wanted else settings.DEFAULT_TERMS
+    )
+
+
+def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
+    path, sent, monkeypatch = run
+    cli.main()
+    sent.clear()
+    pin(monkeypatch, PIN)
+    cli.main()
+    assert "encaja" in sent[0] and "podcast ambiental" in sent[0] and "ha cambiado" in sent[0]
+    sent.clear()
+    cli.main()
+    assert "encaja" not in sent[0] and "ha cambiado" not in sent[0]
+    # The log and the saved file are public.
+    assert "PRIVATE" not in capsys.readouterr().out + path.read_text()
+
+
+def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
+    _, sent, monkeypatch = run
+    pin(monkeypatch, PIN, allowed=False)
+    cli.main()
+    assert "Se ignoró" in sent[0] and "temas por defecto" in sent[0]
+
+
+def test_a_list_from_the_older_version_still_works(run):  # noqa: F811
+    path, sent, _ = run
+    path.write_text('["eu:1"]')
+    cli.main()
+    assert "encaja" not in sent[0]
+    assert state.load(path)[0] == {"eu:1", "eu:2"}
+
+
+def test_failed_search_words_stop_the_run_and_keep_the_list(run):  # noqa: F811
+    path, sent, monkeypatch = run
+    path.write_text('["eu:1"]')
+
+    def fail(*_):
+        raise usage.LimitReached("x")
+
+    pin(monkeypatch, PIN)
+    monkeypatch.setattr(settings, "search_terms", fail)
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "No se pudo preparar" in sent[0]
+    assert path.read_text() == '["eu:1"]'
+
+
+def fake_client(parsed):
+    sent = []
+
+    def parse(**request):
+        sent.append(request)
+        tokens = SimpleNamespace(input_tokens=1, output_tokens=1)
+        return SimpleNamespace(usage=tokens, stop_reason="end_turn", parsed_output=parsed)
+
+    return SimpleNamespace(messages=SimpleNamespace(parse=parse)), sent
+
+
+def test_search_words_are_limited_and_paid_from_the_budget():
+    client, _ = fake_client(settings.SearchTerms(bdns=["", *["x"] * 50], eu=" a "))
+    budget = usage.Budget(1)
+    terms = settings.search_terms(client, budget, "teatro")
+    assert (len(terms.bdns), terms.eu, budget.calls) == (settings.MAX_TERMS, "a", 1)
+    with pytest.raises(ValueError):
+        settings.search_terms(fake_client(settings.SearchTerms(bdns=[], eu="a"))[0], budget, "teatro")
+
+
+def test_topics_replace_the_built_in_rules():
+    client, sent = fake_client(scoring.Verdict(score=1, reason="no"))
+    for topics in ("", "teatro {x}"):
+        scoring.score_call(client, usage.Budget(1), "P", call(), TODAY, topics)
+    default, custom = (request["system"] for request in sent)
+    assert "about climate" in default and "looking_for" not in default
+    assert "teatro {x}" in custom and "about climate" not in custom

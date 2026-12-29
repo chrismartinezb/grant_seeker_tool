@@ -19,6 +19,25 @@ People make every decision. The tool only finds and explains calls.
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
 call to it is a classification task.
 
+## Change the search from Telegram
+
+Pin a message like this in the bot's chat. Both headings are optional, and the next run uses it.
+
+```
+Quiénes somos: asociación de comunicación climática en Madrid, creada en 2026
+Qué buscamos: ayudas para podcasts, educación ambiental y juventud
+```
+
+- **Quiénes somos** is added to the saved profile and wins where they differ.
+- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for each portal
+  in one small call, and the digest shows them so the team can check.
+- When either changes, open calls are checked again, so some may be sent twice.
+- To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
+  Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
+  With no such message pinned, the built-in topics are used.
+- It applies at the next run because there is no server listening. The regions searched, national
+  and Madrid, are still set in `bdns.py`.
+
 ## Does the model choose well?
 
 `evals/calls.jsonl` holds 42 real calls from both portals, each labelled as worth sending or not
@@ -73,15 +92,18 @@ This repository is public, so its code, history, workflow logs and artifacts are
 
 - Keys, the chat id and the real profile are GitHub encrypted secrets. `.env` is ignored by git.
 - Logs show counts only, never titles, scores or reasons.
-- The stored state holds only public ids of calls already checked.
+- The pinned message is never logged or stored. It is sent to Claude, like the profile.
+- The stored state holds only public ids of calls already checked, and a keyed fingerprint that
+  shows when the settings changed but not what they say.
 - Telegram errors are rewritten, because the bot token is part of the request URL.
 - Workflows have read-only permissions, and actions are pinned to exact commits.
 
 ## Keeping costs under control
 
 - **Who can spend:** only the weekly schedule and people with write access to this repository can
-  start a run that uses the API key. The bot sends messages to one chat and never reads any, so
-  people in the chat can't trigger a paid call. A fork doesn't get the secrets.
+  start a run that uses the API key. During a run the bot reads one thing, the pinned message, and
+  only follows it if a group admin (or the person in a private chat) wrote it. Pinning never starts
+  a run. A fork doesn't get the secrets.
 - **Limit per run:** a digest stops before it could spend more than $1.00. Change that with a
   repository variable named `MAX_USD_PER_RUN`. Calls it didn't reach are scored next time, and the
   message says how many are left. The evaluation has its own limit, `--max-usd`, of $4.00.
