@@ -10,7 +10,7 @@ import anthropic
 from pydantic import BaseModel, Field
 
 from . import bdns
-from .scoring import MODEL
+from .scoring import MODEL, version
 from .usage import Budget
 
 HEADING = re.compile(r"^\W*(qui[eé]nes somos|qu[eé] buscamos)\b[ \t]*:?", re.IGNORECASE | re.MULTILINE)
@@ -58,8 +58,8 @@ def merge_profile(profile: str, settings: Settings) -> str:
 
 
 def fingerprint(secret: str, profile: str, settings: Settings) -> str:
-    """Shows that the settings changed without revealing them: the saved list is public."""
-    text = f"{merge_profile(profile, settings)}\0{settings.looking_for}"
+    """Shows that the profile, search, model or prompt changed, without revealing the first two."""
+    text = f"{merge_profile(profile, settings)}\0{settings.looking_for}\0{version()}"
     return hmac.new(secret.encode(), text.encode(), hashlib.sha256).hexdigest()
 
 
