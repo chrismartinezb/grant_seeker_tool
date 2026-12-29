@@ -157,7 +157,9 @@ class Sheet:
             rows.append(COLUMNS)
         for e in entries:
             row = dict(zip(COLUMNS, [
-                today.isoformat(), e.title[:300], e.link, e.deadline[:200], e.score, e.reason[:500],
+                today.isoformat(), e.title[:300], e.link, e.deadline[:200],
+                "" if e.source == PRIVATE_SOURCE else e.score,  # those aren't scored by the AI
+                e.reason[:500],
                 "", "", "", e.id,
             ]))  # fmt: skip
             rows.append([row.get(name, "") for name in self._header])
@@ -250,12 +252,13 @@ class Feedback:
         new = [
             e
             for e in entries
-            if e.source != PRIVATE_SOURCE  # a fixed list, not scored
-            and e.score >= MIN_SCORE
-            and e.id not in self.answers
-            and (e.call.closes is None or e.call.closes >= today)
+            if e.id not in self.answers and (e.call.closes is None or e.call.closes >= today)
         ]
-        new = sorted(new, key=lambda e: e.score, reverse=True)[:MAX_NEW_ROWS]
+        # The private funders are a short fixed list, so they don't take the places of scored calls.
+        funders = [e for e in new if e.source == PRIVATE_SOURCE]
+        scored = [e for e in new if e.source != PRIVATE_SOURCE and e.score >= MIN_SCORE]
+        scored.sort(key=lambda e: e.score, reverse=True)
+        new = scored[:MAX_NEW_ROWS] + funders
         if not new:
             return
         try:

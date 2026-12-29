@@ -71,7 +71,7 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 Optionally, the team can say which grants were good or bad, and why, in a private Google Sheet.
 
 1. After each check, up to 10 new calls scoring 3 or more are added to the sheet. That includes near
-   misses that Telegram doesn't show.
+   misses that Telegram doesn't show. The private funders below are added once, without a score.
 2. The team picks **sí**, **quizás** or **no** and writes the reason.
 3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
    calls. Nothing is trained.

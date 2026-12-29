@@ -82,12 +82,27 @@ def test_nothing_happens_without_a_sheet(monkeypatch, tmp_path):
 def test_an_empty_sheet_gets_a_header_and_the_best_open_calls(google, tmp_path):
     team = load(tmp_path)
     entries = [entry(n, score=3 + n % 4) for n in range(20)]
-    entries += [entry(90, score=2), entry(91, deadline="2027-01-01"), entry(92, 10, source="PRIVADO")]
+    entries += [entry(90, score=2), entry(91, deadline="2027-01-01")]
     team.add_new(entries, TODAY)
     assert google.rows[0] == feedback.COLUMNS
     assert len(google.rows) == 1 + feedback.MAX_NEW_ROWS
     assert [row[4] for row in google.rows[1:]] == ["6"] * 5 + ["5"] * 5
-    assert not {"eu:90", "eu:91", "eu:92"} & {row[9] for row in google.rows}
+    assert not {"eu:90", "eu:91"} & {row[9] for row in google.rows}
+
+
+def test_private_funders_are_added_once_without_a_score_or_taking_a_place(google, tmp_path):
+    google.rows = [feedback.COLUMNS, ["2027-01-04", "Ya estaba", "", "", "4", "", "no", "papeleo", "Ana", "eu:0"]]
+    before = [list(row) for row in google.rows]
+    funder = entry(50, 10, title="Fundación", deadline="Continuo", source="PRIVADO")
+    funder.sent = "2027-01-04"  # already sent in Telegram
+    entries = [entry(n) for n in range(20)] + [funder]
+    load(tmp_path).add_new(entries, TODAY)
+    assert google.rows[:2] == before  # what was there is untouched
+    assert len(google.rows) == 2 + feedback.MAX_NEW_ROWS + 1
+    assert google.rows[-1][1] == "Fundación" and google.rows[-1][4] == ""
+    assert funder.sent == "2027-01-04"
+    load(tmp_path).add_new([funder], TODAY)
+    assert [row[1] for row in google.rows].count("Fundación") == 1
 
 
 def test_titles_from_outside_cannot_run_as_formulas(google, tmp_path):
@@ -238,7 +253,9 @@ def run(google, monkeypatch, tmp_path):
 def test_a_comment_reaches_new_calls_and_never_pays_for_old_ones(run, google, tmp_path, capsys):
     offered, scored, sent = run
     cli.main()
-    assert [row[9] for row in google.rows[1:]] == ["eu:1", "eu:2"]  # near misses, not in Telegram
+    ids = [row[9] for row in google.rows[1:]]
+    assert ids[:2] == ["eu:1", "eu:2"]  # near misses, not in Telegram
+    assert "private:lush-charity-pot" in ids
     assert "TÍTULO" not in sent[0]
 
     google.answer("eu:1", "no", "demasiado papeleo")
