@@ -66,6 +66,25 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
   and Madrid, are still set in `bdns.py`. The fixed associations-and-volunteering searches
   (`bdns.FIXED_SEARCHES`) run no matter what is pinned.
 
+## Learn from the team's feedback
+
+Optionally, the team can say which grants were good or bad, and why, in a private Google Sheet.
+
+1. After each check, up to 10 new calls scoring 3 or more are added to the sheet. That includes near
+   misses that Telegram doesn't show.
+2. The team picks **sí**, **quizás** or **no** and writes the reason.
+3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
+   calls. Nothing is trained.
+
+- **Cost:** a comment only affects calls that haven't been scored yet. The examples are limited to
+  4,000 characters, about half a cent per call, and count towards the spending limit.
+- **Untrusted text:** comments are passed as data, and can't change the eligibility rules in the
+  prompt. The model can only answer with a score and a reason.
+- **Failures:** if the sheet can't be read, the last saved copy of the answers is used and the
+  message says so. The digest is sent either way.
+- **Testing:** once there are 30 answers, a fixed third is never shown to Claude, so that it can
+  later be used to test it. That test isn't built yet.
+
 ## Private funders
 
 A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
@@ -164,6 +183,9 @@ This repository is public, so its code, history, workflow logs and artifacts are
 - The digest and its history run in a separate private repository. The workflow refuses to run in
   a public one. The history doesn't contain the profile or the pinned message, only a keyed
   fingerprint that shows when they changed.
+- The feedback sheet is reached with a Google service account that can open only what is shared with it. GitHub
+  signs in without a stored key, and access expires after an hour. The answers, without names, are
+  copied next to the history.
 - Telegram errors are rewritten, because the bot token is part of the request URL.
 - Workflows here have read-only permissions. The private one can write only to its own repository,
   to save the history. Actions are pinned to exact commits.
@@ -209,6 +231,13 @@ python -m pytest
 | `ORG_PROFILE` | The association's profile, in the style of `profile.example.md` |
 
 3. Start **Grant digest** once from its Actions tab. The first run always sends a digest.
+
+4. Optional, for the feedback sheet: create a Google service account with no roles and no key, and
+   share an empty sheet with it as an editor. Then
+   [let GitHub Actions use it](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines),
+   with a condition on the private repository's `repository_id` and its `main` branch. Add three
+   repository variables: `FEEDBACK_SHEET_ID` (the part of the link after `/d/`), `GOOGLE_PROVIDER`
+   (`projects/…/providers/…`) and `GOOGLE_ROBOT` (the account's email).
 
 The history is saved there as `data/history.csv`, which GitHub shows as a searchable table.
 

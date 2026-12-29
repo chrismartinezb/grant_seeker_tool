@@ -105,6 +105,7 @@ def ask(
     today: date,
     model: str = MODEL,
     looking_for: str = "",
+    feedback: str = "",
 ) -> ParsedMessage[Verdict]:
     rules = CUSTOM_RULES.format(looking_for=looking_for) if looking_for else DEFAULT_RULES
     return budget.parse(
@@ -116,7 +117,8 @@ def ask(
             {
                 "role": "user",
                 "content": (
-                    f"Today: {today}\nTitle: {call.title}\n"
+                    (f"{feedback}\n\nThe call to judge:\n" if feedback else "")
+                    + f"Today: {today}\nTitle: {call.title}\n"
                     f"Deadline: {call.deadline}\n{call.details}"
                 ),
             }
@@ -133,10 +135,11 @@ def score_call(
     call: Call,
     today: date,
     looking_for: str = "",
+    feedback: str = "",
 ) -> Verdict | None:
     """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
     try:
-        response = ask(client, budget, profile, call, today, looking_for=looking_for)
+        response = ask(client, budget, profile, call, today, looking_for=looking_for, feedback=feedback)
     except ValidationError:
         return None
     return response.parsed_output if response.stop_reason == "end_turn" else None
@@ -156,6 +159,7 @@ def score_all(
     today: date,
     looking_for: str = "",
     max_workers: int = MAX_WORKERS,
+    feedback: str = "",
 ) -> tuple[list[Outcome], BaseException | None]:
     """Score every call concurrently. Threads only score; nothing else is shared but the budget.
 
@@ -182,7 +186,7 @@ def score_all(
                 # real attempt, even if another call concurrently just gave up. Skipping it
                 # instead would make which calls get scored depend on thread-scheduling luck.
                 try:
-                    verdict = score_call(client, budget, profile, call, today, looking_for)
+                    verdict = score_call(client, budget, profile, call, today, looking_for, feedback)
                     outcomes[index] = Outcome(verdict, "scored" if verdict else "unusable")
                     return
                 except LimitReached as error:

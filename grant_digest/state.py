@@ -37,7 +37,7 @@ class Entry:
         return Verdict(score=self.score, reason=self.reason)
 
 
-def _plain(value: object) -> str:
+def plain(value: object) -> str:
     text = str(value)
     return f"'{text}" if text.startswith(FORMULA) else text
 
@@ -86,6 +86,6 @@ class History:
         with self._calls.open("w", encoding="utf-8", newline="") as file:
             writer = csv.writer(file, lineterminator="\n")
             writer.writerow(field.name for field in fields(Entry))
-            writer.writerows([_plain(value) for value in astuple(row)] for row in rows)
+            writer.writerows([plain(value) for value in astuple(row)] for row in rows)
         if self.last_digest:
             self._digest.write_text(f"{self.last_digest}\n", encoding="utf-8")
