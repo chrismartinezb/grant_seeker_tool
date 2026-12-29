@@ -74,7 +74,7 @@ def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F8
 
     monkeypatch.setattr(scoring, "score_call", score)
     cli.main()
-    private_ids = {f"private:{f.slug}:{date.today().year}" for f in private_funders.FUNDERS}
+    private_ids = {f"private:{f.slug}" for f in private_funders.FUNDERS}
     assert set(History(path).entries) == {"eu:1"} | private_ids
     assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
     assert "Uso de IA" in sent[0]

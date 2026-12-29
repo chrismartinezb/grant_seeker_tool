@@ -10,7 +10,7 @@ from grant_digest.state import History
 from tests.test_digest import TODAY, call, on, only, run  # noqa: F401  (run is a fixture)
 
 PIN = "Quiénes somos: PRIVATE-ABOUT\nQué buscamos:\n- podcasts\n- PRIVATE-TOPIC"
-TERMS = settings.SearchTerms(bdns=["podcast ambiental"], eu="podcast youth")
+TERMS = settings.SearchTerms(bdns=["podcast ambiental"])
 
 
 @pytest.mark.parametrize(
@@ -86,8 +86,22 @@ def test_private_funders_are_not_resent_after_a_settings_change(run):  # noqa: F
     cli.main()
     assert "ha cambiado" in sent[0]  # the AI side is checked again...
     assert "Fundaciones y becas privadas" not in sent[0]  # ...but the funders aren't shown twice
-    ids = {f"private:{f.slug}:2027" for f in private_funders.FUNDERS}
+    ids = {f"private:{f.slug}" for f in private_funders.FUNDERS}
     assert all(History(path).entries[i].sent for i in ids)
+
+
+def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
+    _, sent, monkeypatch = run
+    only(monkeypatch)
+    for year, month, day, shown in [
+        (2026, 12, 7, True),
+        (2027, 1, 4, False),
+        (2027, 12, 6, True),
+    ]:
+        sent.clear()
+        on(monkeypatch, year, month, day)
+        cli.main()
+        assert ("Fundaciones y becas privadas" in sent[0]) is shown
 
 
 def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
@@ -126,12 +140,12 @@ def fake_client(parsed):
 
 
 def test_search_words_are_limited_and_paid_from_the_budget():
-    client, _ = fake_client(settings.SearchTerms(bdns=["", *["x"] * 50], eu=" a "))
+    client, _ = fake_client(settings.SearchTerms(bdns=["", *["x"] * 50]))
     budget = usage.Budget(1)
     terms = settings.search_terms(client, budget, "teatro")
-    assert (len(terms.bdns), terms.eu, budget.calls) == (settings.MAX_TERMS, "a", 1)
+    assert (len(terms.bdns), budget.calls) == (settings.MAX_TERMS, 1)
     with pytest.raises(ValueError):
-        settings.search_terms(fake_client(settings.SearchTerms(bdns=[], eu="a"))[0], budget, "teatro")
+        settings.search_terms(fake_client(settings.SearchTerms(bdns=[]))[0], budget, "teatro")
 
 
 def test_topics_replace_the_built_in_rules():

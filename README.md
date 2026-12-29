@@ -12,11 +12,13 @@ People make every decision. The tool only finds and explains calls.
    ([BDNS](https://www.infosubvenciones.es)), the EU's own calls, and the small grants that
    EU-funded projects pass on themselves (the "type 8" search in
    [the EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/)).
+   Every open EU call is read; BDNS is searched by topic words.
    A handful of Madrid associations-and-volunteering searches run on BDNS every time, even when
    the search has been changed from Telegram. Horizon Europe calls are dropped before scoring,
    since the association could only ever join one as a minor partner (`eu.DROP_HORIZON`).
-2. **Filter** with plain rules: closed calls, direct awards and calls that exclude legal
-   entities are dropped before any AI is used.
+2. **Filter** with plain rules: closed calls, direct awards, calls that exclude legal entities
+   and calls whose title shows they are scholarships or internships are dropped before any AI is
+   used. So are pass-through grants whose title names only companies (`prefilter.py`).
 3. **Score** each remaining call from 0 to 10 against the association's profile. A general grant
    for local associations can score well even with no environmental angle; a grant limited to one
    city district scores 0 if the profile names a different district (6, with that reason, if the
@@ -52,8 +54,9 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 ```
 
 - **Quiénes somos** is added to the saved profile and wins where they differ.
-- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for each portal
-  in one small call, and the digest shows them so the team can check.
+- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for BDNS in one
+  small call, and the digest shows them so the team can check. EU calls are all read anyway, and
+  the scoring takes the topics into account.
 - When either changes, open calls are checked again. Calls already sent are not sent again.
 - To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
   Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
@@ -68,9 +71,10 @@ A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
 partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
 scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
-digest, and never shown again that year even if the search changes meanwhile. If the official page
+digest, and not again for about a year, even if the search changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
-claiming it is open. This reuses the same history as everything else — there is no second file
+claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
+180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
 tracking what has been shown.
 
 ## Does the model choose well?
@@ -89,12 +93,21 @@ The evaluation uses the same prompt and score threshold as the digest. It report
 - **Consistency:** how often three repeated runs give the same answer.
 - **Cost and speed** for each model.
 
-| System | Precision | Recall |
-|---|---|---|
-| Keyword baseline | 25% (13% to 43%) | 70% (40% to 89%) |
+| System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |
+|---|---|---|---|---|---|
+| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
+| Claude Sonnet 5 (used by the digest) | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
+| Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
+| Claude Opus 5.6 | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
+| Claude Fable 5.2 | 100% (57% to 100%) | 83% (44% to 97%) | 100% | $2.05 | 2.6 s |
 
-Brackets show 95% intervals, which are wide because the set is small. Model results will be added
-after the first real run.
+Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
+worth sending, one call moves recall by 17 points, so this does not show which model is better.
+
+All four models beat the keyword baseline on precision. Of the six calls worth sending, Sonnet
+finds three, Haiku and Opus four, and Fable five. All four miss the LIFE call on nature
+governance, so its label deserves a second look. Fable costs almost six times as much as Sonnet.
+Opus and Fable are only compared here; the digest doesn't use them.
 
 ### An AI judge for the written reasons
 
@@ -109,6 +122,19 @@ A judge can be wrong too, so it is tested in two ways. It first grades 16 reason
 `evals/judge_checks.jsonl` whose right answers are known, half of them written to fail. Then a
 person can grade the same reasons in a spreadsheet, and the tool reports the agreement and
 Cohen's kappa, which discounts agreement by luck.
+
+| Model | Grounded | Useful |
+|---|---|---|
+| Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Opus 5.6 (also the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
+| Claude Fable 5.2 | 73% (58% to 84%) | 100% (92% to 100%) |
+
+The judge got all 16 known answers right on both questions. **Between a quarter and a third of
+reasons state something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
+its own residents, or that a large programme only allows a small association as a minor partner.
+These are often reasonable guesses, but read the official text before relying on a reason. No person
+has checked the judge's grades yet. Opus grades its own reasons here, which may favour it.
 
 ```bash
 python -m evals.run --models claude-sonnet-5 claude-haiku-5-5 --judge --sheet reasons.csv

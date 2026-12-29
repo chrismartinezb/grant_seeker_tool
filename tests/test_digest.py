@@ -11,8 +11,8 @@ from grant_digest.scoring import Verdict
 from grant_digest.state import History
 
 
-def private_ids(year):
-    return {f"private:{f.slug}:{year}" for f in private_funders.FUNDERS}
+def private_ids():
+    return {f"private:{f.slug}" for f in private_funders.FUNDERS}
 
 
 TODAY = date(2026, 12, 29)
@@ -266,7 +266,7 @@ def test_messages_are_escaped_ranked_and_split():
 def test_private_funders_get_their_own_section_without_a_score():
     ai_match = (call(1, "AICALL"), Verdict(score=8, reason="encaja"))
     private_call = Call(
-        "private:x:2027", private_funders.SOURCE, "Fundación X", "https://x.example", "Continuo"
+        "private:x", private_funders.SOURCE, "Fundación X", "https://x.example", "Continuo"
     )
     private_match = (private_call, Verdict(score=10, reason="Abierto · 1-2 € · asociaciones"))
     text = "\n\n".join(telegram.build_messages([ai_match, private_match], []))
@@ -334,7 +334,7 @@ def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
     cli.main()
     assert "PRIVATE" in sent[0] and "BDNS" in sent[0]
     entries = History(path).entries
-    assert set(entries) == {"eu:1", "eu:2"} | private_ids(2027)  # the unscored call is retried
+    assert set(entries) == {"eu:1", "eu:2"} | private_ids()  # the unscored call is retried
     assert (entries["eu:1"].score, entries["eu:1"].reason) == (9, "encaja")
     assert (entries["eu:1"].checked, entries["eu:1"].sent) == ("2027-01-04", "2027-01-04")
     assert entries["eu:2"].sent == ""

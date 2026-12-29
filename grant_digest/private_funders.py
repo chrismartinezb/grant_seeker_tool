@@ -6,7 +6,7 @@ store of what has already been shown.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from .models import Call
 from .scoring import Verdict
@@ -16,7 +16,7 @@ SOURCE = "PRIVADO"
 
 @dataclass(frozen=True)
 class Funder:
-    slug: str  # used to build one id per year, so each funder is remembered once a year
+    slug: str  # used to build the id under which the history remembers the funder
     name: str
     link: str
     amount: str
@@ -25,6 +25,7 @@ class Funder:
     closes: str
     confirmed_open: bool  # False when the official page didn't confirm it is open right now
     checked: str  # ISO date this entry was last checked against the official page
+    until: str = ""  # ISO date after which what `closes` says is out of date
 
 
 # Checked by hand against each funder's own page in December 2026. A field is left empty rather
@@ -64,6 +65,7 @@ FUNDERS: list[Funder] = [
         "voluntariado, primera vez que solicitan",
         opens="1 de enero de 2027",
         closes="Cerrado hasta el 1 de enero de 2027",
+        until="2026-12-31",
         confirmed_open=False,
         checked="2026-12-29",
     ),
@@ -86,6 +88,7 @@ FUNDERS: list[Funder] = [
         who="Grupo de 5 o más jóvenes de 18-30 años; una entidad puede solicitar en su nombre",
         opens="Convocatoria 2027 publicada",
         closes="18 de febrero de 2027, 12:00 (hora de Bruselas)",
+        until="2027-02-18",
         confirmed_open=True,
         checked="2026-12-29",
     ),
@@ -97,6 +100,7 @@ FUNDERS: list[Funder] = [
         who="Organizaciones (no grupos informales) de al menos 2 países distintos",
         opens="Convocatoria 2027 publicada",
         closes="9 de marzo de 2027, 12:00 (hora de Bruselas)",
+        until="2027-03-09",
         confirmed_open=True,
         checked="2026-12-29",
     ),
@@ -109,24 +113,45 @@ FUNDERS: list[Funder] = [
         "Balcanes Occidentales; pensado para medios de noticias, no para ONG en general",
         opens="Convocatoria abierta",
         closes="11 de febrero de 2027, 13:00 CET",
+        until="2027-02-11",
         confirmed_open=True,
         checked="2026-12-29",
     ),
 ]
 
 
-def status(funder: Funder) -> str:
-    return "Abierto" if funder.confirmed_open else "Comprueba las fechas"
+# A little under a year, so the digest of the same month next year includes it again.
+REPEAT_AFTER = timedelta(days=335)
+# A page confirmed open long ago may have closed since.
+TRUSTED_FOR = timedelta(days=180)
+
+
+def outdated(funder: Funder, today: date) -> bool:
+    return bool(funder.until) and today > date.fromisoformat(funder.until)
+
+
+def status(funder: Funder, today: date) -> str:
+    recent = today - date.fromisoformat(funder.checked) <= TRUSTED_FOR
+    if funder.confirmed_open and recent and not outdated(funder, today):
+        return "Abierto"
+    return "Comprueba las fechas"
+
+
+def due_again(sent: str, today: date) -> bool:
+    """Counted from when it was sent, so a new calendar year alone doesn't repeat the list."""
+    return bool(sent) and today - date.fromisoformat(sent) >= REPEAT_AFTER
 
 
 def to_entry(funder: Funder, today: date) -> tuple[Call, Verdict]:
-    """A Call/Verdict pair shaped like a scored one, so the history can remember it the same way."""
+    deadline = funder.closes or funder.opens or "sin fecha fija"
+    if outdated(funder, today):
+        deadline = "sin fecha confirmada"
     call = Call(
-        id=f"private:{funder.slug}:{today.year}",
+        id=f"private:{funder.slug}",
         source=SOURCE,
         title=funder.name,
         link=funder.link,
-        deadline=funder.closes or funder.opens or "sin fecha fija",
+        deadline=deadline,
     )
-    reason = " · ".join(part for part in (status(funder), funder.amount, funder.who) if part)
+    reason = " · ".join(part for part in (status(funder, today), funder.amount, funder.who) if part)
     return call, Verdict(score=10, reason=reason)

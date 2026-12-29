@@ -14,7 +14,7 @@ from .usage import Budget, LimitReached, limit_from_env
 
 SOURCES = {
     "BDNS": lambda today, seen, terms: bdns.fetch_open_calls(today, seen, terms.bdns),
-    "UE": lambda today, seen, terms: eu.fetch_open_calls(today, seen, terms.eu),
+    "UE": lambda today, seen, terms: eu.fetch_open_calls(today, seen),
     "UE-TERCEROS": lambda today, seen, terms: eu.fetch_pass_through_grants(today, seen),
 }
 
@@ -147,6 +147,9 @@ def main() -> None:
         for funder in private_funders.FUNDERS:
             call, verdict = private_funders.to_entry(funder, today)
             history.record(call, verdict, today, current)
+            entry = history.entries[call.id]
+            if private_funders.due_again(entry.sent, today):
+                entry.sent = ""
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
