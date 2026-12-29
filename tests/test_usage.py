@@ -76,8 +76,9 @@ def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F8
     cli.main()
     private_ids = {f"private:{f.slug}" for f in private_funders.FUNDERS}
     assert set(History(path).entries) == {"eu:1"} | private_ids
-    assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
-    assert "Uso de IA" in sent[0]
+    everything = "\n".join(sent)
+    assert "Quedan 2 convocatorias" in everything and text in everything
+    assert "Uso de IA" in everything
 
 
 def test_a_run_is_not_a_failure_if_private_funders_still_go_out(run):  # noqa: F811

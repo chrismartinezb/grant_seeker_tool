@@ -2,7 +2,8 @@
 
 Every week this tool looks for new grants and subsidies in Spain and the EU and uses Claude to
 judge which ones suit a small climate communication association. Once a month it sends the best to
-a Telegram chat with the deadline, the official link and a one-sentence reason in Spanish.
+a Telegram chat, in Spanish: why each one fits, what to watch out for, how to apply, which documents
+it asks for and what to do next, with the official link.
 
 People make every decision. The tool only finds and explains calls.
 
@@ -27,12 +28,33 @@ People make every decision. The tool only finds and explains calls.
    the association isn't in scores 0.
 4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
    not scored again unless the search, the profile, the model or the prompt changes.
-5. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
+5. **Explain** the calls about to be sent, and only those (see below).
+6. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
    funders that aren't searched for (see below).
 
 Scoring runs on up to 6 calls at once. If the per-run spending limit is hit while several are in
 flight, a call waits for one of the others to finish — which may free up its reserved share of the
 budget — and tries again, rather than giving up just because they overlapped.
+
+### How the details of a grant are written
+
+Scoring uses each portal's summary, which rarely says how to apply. So for each call about to be
+sent, the tool reads the full official text: the PDFs and bulletin extract on BDNS, or the EU
+portal's page and the call document it links to (`official.py`). Claude then writes the details from it (`guide.py`).
+
+- **Every fact needs proof.** Conditions, amounts, closing time, steps and documents must each come
+  with a quote. Code checks that the quote is really in the official text and holds every figure
+  stated. A fact that fails is left out, and the message says that something is missing. This proves
+  that the quote exists, not that Claude understood it, so the official text still decides.
+- **Unknown means unknown.** What the text doesn't say is listed as "No consta en el texto oficial".
+  If a file is missing or couldn't be read, such as a scan, or the text passed 100,000 characters, the message says so.
+- **Advice is separate.** Why it fits, what to watch out for and what to do next compare the call with
+  the profile. They are Claude's suggestions, and aren't checked against quotes.
+- **Cost:** up to about $0.20 for a long PDF (an estimate, not measured yet). Scoring leaves 30% of the
+  spending limit for this. If the money runs out, the grant is still sent, without details. They are
+  saved in `guides.json` next to the history, so a failed send doesn't pay twice.
+
+Try it on one call, without sending anything: `python -m grant_digest.guide bdns:952162`
 
 ### Why check weekly for a monthly digest?
 
@@ -90,7 +112,8 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
 partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
-scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
+scraping and no AI scoring; Claude only explains how each one suits the association, from the facts
+in that list. Each one is shown once a year, in its own section of the monthly
 digest, and not again for about a year, even if the search changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
@@ -244,7 +267,11 @@ The history is saved there as `data/history.csv`, which GitHub shows as a search
 ## Limits
 
 - Scores use the summary data from each portal. Rules found only in the official PDF, such as
-  minimum years of existence, are not checked yet, so always read the official text.
+  minimum years of existence, don't change the score. They can appear in the details of a call that
+  is sent, so always read the official text.
+- Rules that a call only refers to, such as a separate law or a programme guide, are not read. On
+  2026-12-29, 85 of the 151 open EU calls outside Horizon linked a call document; for the others the
+  details say that part of the text is missing.
 - A deadline that is extended after a call was checked is not noticed.
 
 ## License
