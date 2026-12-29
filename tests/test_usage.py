@@ -4,7 +4,7 @@ import anthropic
 import pytest
 
 from grant_digest import usage
-from tests.test_digest import call, run  # noqa: F401  (run is a fixture)
+from tests.test_digest import call, on, only, run  # noqa: F401  (run is a fixture)
 
 REQUEST = {"model": "claude-sonnet-5", "max_tokens": 4000, "system": "s", "messages": []}
 
@@ -58,22 +58,42 @@ API_DOWN = anthropic.APIConnectionError(request=None)
 
 @pytest.mark.parametrize("error, text", [(usage.LimitReached("x"), "límite"), (API_DOWN, "falló")])
 def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F811
+    from datetime import date
+
     from grant_digest import __main__ as cli
-    from grant_digest import scoring, state
+    from grant_digest import private_funders, scoring
+    from grant_digest.state import History
 
     path, sent, monkeypatch = run
-    answers = iter([scoring.Verdict(score=9, reason="encaja")])
 
-    def score(*_):
-        for answer in answers:
-            return answer
+    def score(client, budget, profile, call, today, *_):
+        # Only eu:1 can ever be scored; the others always hit the limit, from any thread.
+        if call.id == "eu:1":
+            return scoring.Verdict(score=9, reason="encaja")
         raise error
 
     monkeypatch.setattr(scoring, "score_call", score)
     cli.main()
-    assert state.load(path) == {"eu:1"}
+    private_ids = {f"private:{f.slug}:{date.today().year}" for f in private_funders.FUNDERS}
+    assert set(History(path).entries) == {"eu:1"} | private_ids
     assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
     assert "Uso de IA" in sent[0]
+
+
+def test_a_run_is_not_a_failure_if_private_funders_still_go_out(run):  # noqa: F811
+    from grant_digest import __main__ as cli
+    from grant_digest import scoring
+
+    path, sent, monkeypatch = run
+    only(monkeypatch, call(1))
+    on(monkeypatch, 2027, 1, 4)  # the first run of the month: the digest is due
+
+    def always_limited(client, budget, profile, found, today, *_):
+        raise usage.LimitReached("x")
+
+    monkeypatch.setattr(scoring, "score_call", always_limited)
+    cli.main()  # every AI call failed, but the private-funders digest still went out
+    assert "Fundaciones y becas privadas" in sent[0]
 
 
 def test_soonest_deadline_is_scored_first():

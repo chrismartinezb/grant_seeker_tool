@@ -1,0 +1,28 @@
+"""Decide what a run sends: the monthly digest, or only calls that can't wait for it.
+
+The tool checks every week because calls can open and close between two monthly digests.
+"""
+
+from datetime import date, timedelta
+
+from .models import Call
+
+TIME_TO_APPLY = timedelta(days=7)
+
+
+def digest_is_due(last: date | None, today: date) -> bool:
+    """True at the first run of each month, so a failed run is made up a week later."""
+    return last is None or (last.year, last.month) != (today.year, today.month)
+
+
+def next_digest(today: date) -> date:
+    """The first day next month that falls on today's weekday, as the runs are weekly."""
+    day = today
+    while day.month == today.month:
+        day += timedelta(days=7)
+    return day
+
+
+def cannot_wait(call: Call, today: date) -> bool:
+    """Deadlines given only as text can't be compared, and are often short."""
+    return call.closes is None or call.closes < next_digest(today) + TIME_TO_APPLY

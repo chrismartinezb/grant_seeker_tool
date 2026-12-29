@@ -1,5 +1,8 @@
 """Ask Claude how well a call fits the association."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 
 import anthropic
@@ -7,21 +10,50 @@ from anthropic.types import ParsedMessage
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import Call
-from .usage import Budget
+from .usage import Budget, LimitReached
 
 MODEL = "claude-sonnet-5"
 MIN_SCORE = 6  # calls scoring this or more are sent
+MAX_WORKERS = 6
+
+DISTRICT_RULE = """District grants: when a call requires the applicant's seat to be in one specific
+district, score 0 if the profile names a different district, and 6 if the profile names none at
+all (say in the reason that the seat must be in that district). If the profile's own district
+matches the call's, judge it by the rules above instead."""
+
+DEFAULT_RULES = f"""Score 7-10: calls that fund communication, awareness, citizen engagement, media or
+digital content about climate, environment or sustainability, open to associations; or general
+grants for local associations whose stated conditions the profile clearly meets, even with no
+environmental angle.
+Score 0-4: large research consortia (such as Horizon Europe) where the association could at most
+join as a minor partner.
+Score 0-2: generic social or cultural grants whose stated conditions the profile does not meet;
+individual scholarships and prizes; calls limited to schools; infrastructure, pure research,
+technology, defence or health.
+Score 0: calls limited to a country or region the association is not in.
+
+{DISTRICT_RULE}"""
+
+# Used when the team says what it is looking for in the pinned Telegram message.
+CUSTOM_RULES = f"""Score 7-10: calls that fund what the association is looking for, open to associations;
+or general grants for local associations whose stated conditions the profile clearly meets, even
+if unrelated to what it is looking for.
+Score 0-4: large research consortia (such as Horizon Europe) where the association could at most
+join as a minor partner.
+Score 0-2: calls unrelated to what it is looking for, whose stated conditions the profile does not
+meet; individual scholarships and prizes; calls limited to schools.
+Score 0: calls limited to a country or region the association is not in.
+
+{DISTRICT_RULE}
+
+<looking_for>
+{{looking_for}}
+</looking_for>"""
 
 INSTRUCTIONS = """You screen public funding calls for the association described below.
 Judge whether it could realistically apply, not only whether the topic matches.
 
-Score 7-10: calls that fund communication, awareness, citizen engagement, media or
-digital content about climate, environment or sustainability, open to associations.
-Score 5-6: research consortia (such as Horizon Europe) where the association could
-join as the communication partner.
-Score 0-2: infrastructure, pure research, technology, defence or health; individual
-scholarships and prizes; calls limited to schools or to regions the association is
-not in; generic social or cultural grants with no environmental angle.
+{rules}
 
 Some deadlines are only given as text, counted from publication. If today's date shows
 the deadline has clearly passed, score 0.
@@ -47,12 +79,14 @@ def ask(
     call: Call,
     today: date,
     model: str = MODEL,
+    looking_for: str = "",
 ) -> ParsedMessage[Verdict]:
+    rules = CUSTOM_RULES.format(looking_for=looking_for) if looking_for else DEFAULT_RULES
     return budget.parse(
         client,
         model=model,
         max_tokens=4000,
-        system=INSTRUCTIONS.format(profile=profile),
+        system=INSTRUCTIONS.format(rules=rules, profile=profile),
         messages=[
             {
                 "role": "user",
@@ -67,11 +101,91 @@ def ask(
 
 
 def score_call(
-    client: anthropic.Anthropic, budget: Budget, profile: str, call: Call, today: date
+    client: anthropic.Anthropic,
+    budget: Budget,
+    profile: str,
+    call: Call,
+    today: date,
+    looking_for: str = "",
 ) -> Verdict | None:
     """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
     try:
-        response = ask(client, budget, profile, call, today)
+        response = ask(client, budget, profile, call, today, looking_for=looking_for)
     except ValidationError:
         return None
     return response.parsed_output if response.stop_reason == "end_turn" else None
+
+
+@dataclass
+class Outcome:
+    verdict: Verdict | None
+    status: str  # "scored", "unusable" (bad reply, retried next run), or "stopped" (left for next run)
+
+
+def score_all(
+    client: anthropic.Anthropic,
+    budget: Budget,
+    profile: str,
+    calls: list[Call],
+    today: date,
+    looking_for: str = "",
+    max_workers: int = MAX_WORKERS,
+) -> tuple[list[Outcome], BaseException | None]:
+    """Score every call concurrently. Threads only score; nothing else is shared but the budget.
+
+    The caller gets results back in the same order as `calls`, and should record them from one
+    thread to keep that order. If the budget's limit is hit, a worker waits for another call
+    still running to finish (which may free up its reservation) and tries again, instead of
+    giving up immediately just because several large calls overlapped. It gives up only once
+    every other call still running is also waiting, so a burst that exhausts the budget at once
+    can't make every worker wait on each other forever.
+    """
+    outcomes: list[Outcome | None] = [None] * len(calls)
+    cv = threading.Condition()
+    in_flight = 0
+    waiting = 0
+    stopped: list[BaseException | None] = [None]
+
+    def work(index: int, call: Call) -> None:
+        nonlocal in_flight, waiting
+        with cv:
+            in_flight += 1
+        try:
+            while True:
+                # No check of `stopped` here: a call that hasn't been tried yet always gets a
+                # real attempt, even if another call concurrently just gave up. Skipping it
+                # instead would make which calls get scored depend on thread-scheduling luck.
+                try:
+                    verdict = score_call(client, budget, profile, call, today, looking_for)
+                    outcomes[index] = Outcome(verdict, "scored" if verdict else "unusable")
+                    return
+                except LimitReached as error:
+                    with cv:
+                        if stopped[0] is not None:
+                            outcomes[index] = Outcome(None, "stopped")
+                            return
+                        waiting += 1
+                        if waiting >= in_flight:  # nobody still running could free the budget
+                            stopped[0] = error
+                            waiting -= 1
+                            cv.notify_all()
+                            outcomes[index] = Outcome(None, "stopped")
+                            return
+                        cv.wait(timeout=5)  # a safety net; woken by notify_all when one finishes
+                        waiting -= 1
+                except anthropic.APIError as error:
+                    with cv:
+                        if stopped[0] is None:
+                            stopped[0] = error
+                        cv.notify_all()
+                    outcomes[index] = Outcome(None, "stopped")
+                    return
+        finally:
+            with cv:
+                in_flight -= 1
+                cv.notify_all()
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for future in [pool.submit(work, i, call) for i, call in enumerate(calls)]:
+            future.result()
+    return [outcome or Outcome(None, "stopped") for outcome in outcomes], stopped[0]

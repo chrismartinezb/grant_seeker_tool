@@ -1,32 +1,87 @@
 # Grant Seeker
 
-Every Monday this tool looks for new grants and subsidies in Spain and the EU, uses Claude to
-judge which ones suit a small climate communication association, and sends the best to a
-Telegram chat with the deadline, the official link and a one-sentence reason in Spanish.
+Every week this tool looks for new grants and subsidies in Spain and the EU and uses Claude to
+judge which ones suit a small climate communication association. Once a month it sends the best to
+a Telegram chat with the deadline, the official link and a one-sentence reason in Spanish.
 
 People make every decision. The tool only finds and explains calls.
 
 ## How it works
 
-1. **Collect** from two official public sources: Spain's national subsidies database
-   ([BDNS](https://www.infosubvenciones.es)) and the
-   [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/).
+1. **Collect** from three official public searches: Spain's national subsidies database
+   ([BDNS](https://www.infosubvenciones.es)), the EU's own calls, and the small grants that
+   EU-funded projects pass on themselves (the "type 8" search in
+   [the EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/)).
+   A handful of Madrid associations-and-volunteering searches run on BDNS every time, even when
+   the search has been changed from Telegram. Horizon Europe calls are dropped before scoring,
+   since the association could only ever join one as a minor partner (`eu.DROP_HORIZON`).
 2. **Filter** with plain rules: closed calls, direct awards and calls that exclude legal
    entities are dropped before any AI is used.
-3. **Score** each remaining call from 0 to 10 against the association's profile.
-4. **Send** calls scoring 6 or more to Telegram, and remember which calls were checked.
+3. **Score** each remaining call from 0 to 10 against the association's profile. A general grant
+   for local associations can score well even with no environmental angle; a grant limited to one
+   city district scores 0 if the profile names a different district (6, with that reason, if the
+   profile names none); a large research consortium is capped at 4; a call limited to a country
+   the association isn't in scores 0.
+4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
+   not scored again unless the search or the profile changes.
+5. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
+   funders that aren't searched for (see below).
+
+Scoring runs on up to 6 calls at once. If the per-run spending limit is hit while several are in
+flight, a call waits for one of the others to finish — which may free up its reserved share of the
+budget — and tries again, rather than giving up just because they overlapped.
+
+### Why check weekly for a monthly digest?
+
+Some calls open and close within a month. In a year of matching BDNS calls (December 2025 to
+December 2026, the 56 with an end date), checking every 30 days would have missed about 14%,
+and every 7 days under 1%. So the first run of each month sends the digest, and the other weekly
+runs stay silent unless a good call closes before the next digest or within a week after it, the
+search changed, or something failed. Deadlines published only as text are sent straight away.
 
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
 call to it is a classification task.
 
+## Change the search from Telegram
+
+Pin a message like this in the bot's chat. Both headings are optional, and the next run uses it.
+
+```
+Quiénes somos: asociación de comunicación climática en Madrid, creada en 2026
+Qué buscamos: ayudas para podcasts, educación ambiental y juventud
+```
+
+- **Quiénes somos** is added to the saved profile and wins where they differ.
+- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for each portal
+  in one small call, and the digest shows them so the team can check.
+- When either changes, open calls are checked again. Calls already sent are not sent again.
+- To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
+  Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
+  With no such message pinned, the built-in topics are used.
+- It applies at the next run because there is no server listening. The regions searched, national
+  and Madrid, are still set in `bdns.py`. The fixed associations-and-volunteering searches
+  (`bdns.FIXED_SEARCHES`) run no matter what is pinned.
+
+## Private funders
+
+A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
+Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
+partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
+scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
+digest, and never shown again that year even if the search changes meanwhile. If the official page
+didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
+claiming it is open. This reuses the same history as everything else — there is no second file
+tracking what has been shown.
+
 ## Does the model choose well?
 
-`evals/calls.jsonl` holds 42 real calls from both portals, each labelled as worth sending or not
-to the made-up association in `profile.example.md`. Ten are worth sending. Many of the others are
-lookalikes chosen to be hard: environmental grants for another town, for schools, or for
-irrigation works.
+`evals/calls.jsonl` holds 44 real calls from both portals, each labelled as worth sending or not
+to the made-up association in `profile.example.md`. Six are worth sending. Many of the others are
+lookalikes chosen to be hard: environmental grants for another town, for schools, for irrigation
+works, for a different city district, or large research consortia the association could only join
+as a minor partner.
 
-The evaluation uses the same prompt and score threshold as the weekly digest. It reports:
+The evaluation uses the same prompt and score threshold as the digest. It reports:
 
 - **Precision:** of the calls sent, how many were worth sending.
 - **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
@@ -73,15 +128,20 @@ This repository is public, so its code, history, workflow logs and artifacts are
 
 - Keys, the chat id and the real profile are GitHub encrypted secrets. `.env` is ignored by git.
 - Logs show counts only, never titles, scores or reasons.
-- The stored state holds only public ids of calls already checked.
+- The pinned message is never logged or stored. It is sent to Claude, like the profile.
+- The digest and its history run in a separate private repository. The workflow refuses to run in
+  a public one. The history doesn't contain the profile or the pinned message, only a keyed
+  fingerprint that shows when they changed.
 - Telegram errors are rewritten, because the bot token is part of the request URL.
-- Workflows have read-only permissions, and actions are pinned to exact commits.
+- Workflows here have read-only permissions. The private one can write only to its own repository,
+  to save the history. Actions are pinned to exact commits.
 
 ## Keeping costs under control
 
-- **Who can spend:** only the weekly schedule and people with write access to this repository can
-  start a run that uses the API key. The bot sends messages to one chat and never reads any, so
-  people in the chat can't trigger a paid call. A fork doesn't get the secrets.
+- **Who can spend:** only the weekly schedule and people with write access to the private repository
+  can start a digest. People with write access here can start the evaluation, if its key is set. During a run the bot reads one thing, the pinned message, and
+  only follows it if a group admin (or the person in a private chat) wrote it. Pinning never starts
+  a run. A fork doesn't get the secrets.
 - **Limit per run:** a digest stops before it could spend more than $1.00. Change that with a
   repository variable named `MAX_USD_PER_RUN`. Calls it didn't reach are scored next time, and the
   message says how many are left. The evaluation has its own limit, `--max-usd`, of $4.00.
@@ -103,9 +163,11 @@ python -m grant_digest --dry-run
 python -m pytest
 ```
 
-## Run it every week
+## Run it without your computer
 
-Add these under **Settings > Secrets and variables > Actions**:
+1. Create a **private** repository and copy `deploy/digest.yml` to `.github/workflows/digest.yml`
+   in it. It runs the code on this repository's `main` branch.
+2. In the private repository, add these under **Settings > Secrets and variables > Actions**:
 
 | Secret | What it is |
 |---|---|
@@ -114,13 +176,15 @@ Add these under **Settings > Secrets and variables > Actions**:
 | `TELEGRAM_CHAT_ID` | The chat that receives the digest; add the bot to it first |
 | `ORG_PROFILE` | The association's profile, in the style of `profile.example.md` |
 
-Then start **Weekly digest** once from the Actions tab to test it.
+3. Start **Grant digest** once from its Actions tab. The first run always sends a digest.
+
+The history is saved there as `data/history.csv`, which GitHub shows as a searchable table.
 
 ## Limits
 
 - Scores use the summary data from each portal. Rules found only in the official PDF, such as
   minimum years of existence, are not checked yet, so always read the official text.
-- GitHub pauses scheduled workflows in public repositories after 60 days without activity.
+- A deadline that is extended after a call was checked is not noticed.
 
 ## License
 

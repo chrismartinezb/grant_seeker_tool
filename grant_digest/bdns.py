@@ -1,6 +1,8 @@
 """Spain's national subsidies database (BDNS / infosubvenciones.es)."""
 
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 import requests
@@ -14,6 +16,19 @@ SOURCE = "BDNS"
 LOOKBACK_DAYS = 60
 BENEFICIARY_TYPES = "2,5"
 REGIONS = "1,25,26,27"  # national + Madrid at each NUTS level
+MAX_WORKERS = 4
+
+# Always searched in addition to the active topics, so broader local calls for associations
+# and volunteering aren't missed just because they don't mention climate or communication.
+# "Exact phrase" (type 1) is used for the two-word phrases so they don't match on either word alone.
+FIXED_SEARCHES = [
+    ("asociacionismo", 2),
+    ("voluntariado", 2),
+    ("educacion ambiental", 1),
+    ("cultura cientifica", 1),
+]
+
+BOCM_DATE = re.compile(r"/(\d{4})/(\d{2})/(\d{2})/")
 
 KEYWORDS = [
     "comunicacion ambiental",
@@ -37,15 +52,35 @@ KEYWORDS = [
 ]
 
 
-def search_ids(today: date) -> list[str]:
+def _get(url: str, params: dict) -> dict:
+    """A GET with a timeout and one retry, since a single slow call shouldn't fail the batch.
+
+    A rate limit (429) waits longer before that one retry: several threads hitting this API at
+    once makes it far more likely to be hit than the old, one-at-a-time version ever saw.
+    """
+    for attempt in (1, 2):
+        try:
+            response = requests.get(url, params=params, timeout=30)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as error:
+            if attempt == 2:
+                raise
+            rate_limited = error.response is not None and error.response.status_code == 429
+            time.sleep(2.0 if rate_limited else 0.5)
+
+
+def search_ids(today: date, keywords: list[str]) -> list[str]:
     since = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%d/%m/%Y")
-    found: dict[str, None] = {}
-    for keyword in KEYWORDS:
-        response = requests.get(
+    queries = [(keyword, 2) for keyword in keywords] + FIXED_SEARCHES
+
+    def fetch(query: tuple[str, int]) -> dict:
+        phrase, kind = query
+        return _get(
             f"{API}/convocatorias/busqueda",
-            params={
-                "descripcion": keyword,
-                "descripcionTipoBusqueda": 2,  # match any word
+            {
+                "descripcion": phrase,
+                "descripcionTipoBusqueda": kind,
                 "vpd": "GE",
                 "pageSize": 100,
                 "page": 0,
@@ -55,21 +90,28 @@ def search_ids(today: date) -> list[str]:
                 "tiposBeneficiario": BENEFICIARY_TYPES,
                 "regiones": REGIONS,
             },
-            timeout=30,
         )
-        response.raise_for_status()
-        for item in response.json().get("content", []):
-            found[str(item["numeroConvocatoria"])] = None
-        time.sleep(0.2)
+
+    found: dict[str, None] = {}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        for page in pool.map(fetch, queries):
+            for item in page.get("content", []):
+                found[str(item["numeroConvocatoria"])] = None
     return list(found)
 
 
 def fetch_detail(number: str) -> dict:
-    response = requests.get(
-        f"{API}/convocatorias", params={"vpd": "GE", "numConv": number}, timeout=30
-    )
-    response.raise_for_status()
-    return response.json()
+    return _get(f"{API}/convocatorias", {"vpd": "GE", "numConv": number})
+
+
+def bulletin_date(detail: dict) -> str | None:
+    """The publication date found in a BOCM link, if the call has one."""
+    for notice in detail.get("anuncios") or []:
+        if "BOCM" in (notice.get("desDiarioOficial") or ""):
+            found = BOCM_DATE.search(notice.get("url") or "")
+            if found:
+                return "-".join(found.groups())
+    return None
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -108,12 +150,17 @@ def to_call(number: str, detail: dict) -> Call:
 
     body = detail.get("organo") or {}
     end = _parse_date(detail.get("fechaFinSolicitud"))
+    text_end = detail.get("textFin") or "sin fecha publicada"
+    if not end:
+        published = bulletin_date(detail)
+        if published:
+            text_end = f"{text_end} (BOCM: {published})"
     return Call(
         id=f"bdns:{number}",
         source=SOURCE,
         title=(detail.get("descripcion") or "").strip(),
         link=PUBLIC_PAGE.format(number),
-        deadline=end.isoformat() if end else detail.get("textFin") or "sin fecha publicada",
+        deadline=end.isoformat() if end else text_end,
         details="\n".join(
             [
                 f"Funding body: {body.get('nivel3') or body.get('nivel2') or ''}",
@@ -126,13 +173,12 @@ def to_call(number: str, detail: dict) -> Call:
     )
 
 
-def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
-    calls = []
-    for number in search_ids(today):
-        if f"bdns:{number}" in seen:
-            continue
-        detail = fetch_detail(number)
-        if rejection_reason(detail, today) is None:
-            calls.append(to_call(number, detail))
-        time.sleep(0.2)
-    return calls
+def fetch_open_calls(today: date, seen: set[str], keywords: list[str]) -> list[Call]:
+    numbers = [n for n in search_ids(today, keywords) if f"bdns:{n}" not in seen]
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        details = pool.map(fetch_detail, numbers)
+        return [
+            to_call(number, detail)
+            for number, detail in zip(numbers, details, strict=True)
+            if rejection_reason(detail, today) is None
+        ]

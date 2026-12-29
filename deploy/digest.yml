@@ -1,0 +1,69 @@
+# Copy this file to .github/workflows/digest.yml in a PRIVATE repository, which holds the secrets
+# and the history. It runs the code of the public repository.
+name: Grant digest
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC (07:17 or 08:17 in Madrid)
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Send the monthly digest now
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # to save the history
+
+concurrency:
+  group: digest
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Stop if this repository is public
+        if: ${{ !github.event.repository.private }}
+        run: |
+          echo "The history is private, so this only runs in a private repository."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: private
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: chrismartinezb/grant_seeker_tool
+          ref: main
+          path: tool
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r tool/requirements.txt
+
+      - name: Check for grants
+        working-directory: tool
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ORG_PROFILE: ${{ secrets.ORG_PROFILE }}
+          MAX_USD_PER_RUN: ${{ vars.MAX_USD_PER_RUN }} # optional, 1.00 if not set
+        run: python -m grant_digest --data "$GITHUB_WORKSPACE/private/data" ${{ inputs.digest && '--digest' || '' }}
+
+      # Also after a failure, so that calls already paid for are not scored again.
+      - name: Save the history
+        if: ${{ !cancelled() && github.event.repository.private }}
+        working-directory: private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d data ] || exit 0
+          git add data
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Update the history"
+          git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:$GITHUB_REF_NAME"
