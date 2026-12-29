@@ -67,3 +67,10 @@ def test_changing_the_words_outside_the_profile_scores_only_the_new_calls(run): 
     cli.main()
     assert searches[1] == ("uno", "dos", "tres")
     assert judged == ["eu:1", "eu:2"]
+
+
+def test_the_filters_are_read_from_the_profile():
+    saved = profile.read("P\n\nDescartar si el título dice: fiestas patronales, cortos\nImporte mínimo: 3.000 €")
+    assert (saved.text, saved.unwanted, saved.minimum) == ("P", ("fiestas patronales", "cortos"), 3000)
+    with pytest.raises(ValueError):
+        profile.read("P\nImporte mínimo: poco")

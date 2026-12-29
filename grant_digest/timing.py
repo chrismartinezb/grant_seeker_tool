@@ -23,6 +23,11 @@ def next_digest(today: date) -> date:
     return day
 
 
+def weeks_covered(last: date | None, today: date) -> int:
+    """How many weekly checks a digest stands for."""
+    return min(5, max(1, (today - last).days // 7)) if last else 1
+
+
 def cannot_wait(call: Call, today: date) -> bool:
     """Deadlines given only as text can't be compared, and are often short."""
     return call.closes is None or call.closes < next_digest(today) + TIME_TO_APPLY

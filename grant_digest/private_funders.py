@@ -1,18 +1,18 @@
 """Private funders that aren't searched for: a short, hand-kept list, checked by a person.
 
-No scraping and no AI scoring here: Claude only explains how each one suits the association, from
-the facts below (see guide.py). Each one is shown once a year, in its own section of the
-monthly digest, using the same history as everything else (see state.py) so there is no second
-store of what has already been shown.
+Claude scores them like any other call, from the facts below, which are also their "official rules"
+(see rules.py). One that was sent is scored and offered again about a year later.
 """
 
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .models import Call
-from .scoring import Verdict
+from .state import Entry
 
 SOURCE = "PRIVADO"
+PUBLIC_SOURCE = "ERASMUS+"
+PREFIX = "private:"
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,7 @@ class Funder:
     how: tuple[str, ...] = ()  # the steps to apply, as the official page gives them
     documents: tuple[str, ...] = ()
     limits: tuple[str, ...] = ()  # what the funder rules out, and what comes with the money
+    public: bool = False  # public money, listed here because no portal that is searched has it
 
 
 # Checked by hand against each funder's own page in December 2026. A field is left empty rather
@@ -146,6 +147,7 @@ FUNDERS: list[Funder] = [
         opens="Convocatoria 2027 publicada",
         closes="18 de febrero de 2027, 12:00 (hora de Bruselas)",
         until="2027-02-18",
+        public=True,
         confirmed_open=True,
         checked="2026-12-29",
         how=(
@@ -168,6 +170,7 @@ FUNDERS: list[Funder] = [
         opens="Convocatoria 2027 publicada",
         closes="9 de marzo de 2027, 12:00 (hora de Bruselas)",
         until="2027-03-09",
+        public=True,
         confirmed_open=True,
         checked="2026-12-29",
         how=(
@@ -180,6 +183,10 @@ FUNDERS: list[Funder] = [
             "Formulario de adhesión y declaración responsable, firmado por las organizaciones participantes",
         ),
         limits=(
+            "Puede presentarla cualquier organización participante de la UE, en nombre de las demás",
+            "La guía espera cofinanciación, sin decir cuánta: «project budgets are expected to be "
+            "co-financed with other funding sources». El coste total debe superar el importe fijo elegido",
+            "La guía no pide una antigüedad mínima",
             "Duración de 6 a 24 meses",
             "Los proyectos de deporte van a la agencia europea EACEA, con cierre a las 17:00",
         ),
@@ -243,9 +250,15 @@ def take_yearly_entries(entries: dict, funder_id: str) -> str:
     return max((entries.pop(key).sent for key in old), default="")
 
 
+def by_id(call_id: str) -> Funder | None:
+    return next((f for f in FUNDERS if f"{PREFIX}{f.slug}" == call_id), None)
+
+
 def facts(call_id: str) -> str:
     """Everything noted about a funder, as the text its details are written from."""
-    funder = {f"private:{f.slug}": f for f in FUNDERS}[call_id]
+    funder = by_id(call_id)
+    if not funder:
+        raise KeyError(call_id)
     lines = [
         funder.name,
         f"Importe: {funder.amount or 'sin confirmar'}",
@@ -263,16 +276,39 @@ def facts(call_id: str) -> str:
     return "\n".join(lines)
 
 
-def to_entry(funder: Funder, today: date) -> tuple[Call, Verdict]:
-    deadline = funder.closes or funder.opens or "sin fecha fija"
+def to_call(funder: Funder, today: date) -> Call:
     if outdated(funder, today):
         deadline = "sin fecha confirmada"
-    call = Call(
-        id=f"private:{funder.slug}",
-        source=SOURCE,
+    elif "Cerrado hasta" in funder.closes:  # `until` is then the day before it opens
+        deadline = funder.closes
+    else:
+        deadline = funder.until or funder.closes or funder.opens or "sin fecha fija"
+    call_id = f"{PREFIX}{funder.slug}"
+    return Call(
+        id=call_id,
+        source=PUBLIC_SOURCE if funder.public else SOURCE,
         title=funder.name,
         link=funder.link,
         deadline=deadline,
+        details=f"{status(funder, today)}\n{facts(call_id)}",
     )
-    reason = " · ".join(part for part in (status(funder, today), funder.amount, funder.who) if part)
-    return call, Verdict(score=10, reason=reason)
+
+
+def to_score(entries: dict[str, Entry], settings: str, today: date) -> list[Call]:
+    """The funders to score: new ones, those checked again by a person, and those sent a year ago."""
+    calls = []
+    for funder in FUNDERS:
+        call = to_call(funder, today)
+        sent = take_yearly_entries(entries, call.id)
+        entry = entries.get(call.id)
+        if entry:
+            entry.sent = entry.sent or sent
+            again = due_again(entry.sent, today)
+            if again:
+                entry.sent = ""
+            if entry.settings == settings and entry.checked >= funder.checked and not again:
+                continue
+        elif sent and not due_again(sent, today):
+            continue
+        calls.append(call)
+    return calls

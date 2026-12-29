@@ -166,6 +166,7 @@ class Reader:
 
     def __init__(self) -> None:
         self._eu: dict[str, dict] | None = None
+        self._texts: dict[str, Official] = {}  # read twice: to score a call and to explain it
 
     def _eu_calls(self) -> dict[str, dict]:
         if self._eu is None:
@@ -181,6 +182,11 @@ class Reader:
 
     def read(self, call_id: str, link: str = "") -> Official:
         """Raises RequestException, ValueError or KeyError if the portal can't be read."""
+        if call_id not in self._texts:
+            self._texts[call_id] = self._read(call_id, link)
+        return self._texts[call_id]
+
+    def _read(self, call_id: str, link: str) -> Official:
         source, _, number = call_id.partition(":")
         if source == "bdns":
             return from_bdns(number)

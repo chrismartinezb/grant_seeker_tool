@@ -7,7 +7,7 @@ from tests.test_digest import TODAY, call  # noqa: F401
 
 
 def test_rules_cover_the_new_cases():
-    for phrase in ("local associations", "0-4", "District grants", "country or region"):
+    for phrase in ("local associations", "District grants", "country or region"):
         assert phrase in scoring.RULES
 
 

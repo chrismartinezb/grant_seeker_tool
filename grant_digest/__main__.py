@@ -8,15 +8,29 @@ from pathlib import Path
 import anthropic
 import requests
 
-from . import bdns, discover, editions, eu, pages, private_funders, scoring, telegram, timing
+from . import (
+    bdns,
+    discover,
+    editions,
+    eu,
+    pages,
+    private_funders,
+    rules,
+    scoring,
+    telegram,
+    timing,
+)
 from . import profile as profiles
 from .feedback import Feedback
 from .guide import SHARE_OF_BUDGET, Guides
 from .models import Call
+from .official import Reader
 from .state import Entry, History
 from .usage import Budget, LimitReached, limit_from_env
 
 NEW_EDITION = "Parece una nueva edición"
+MAX_PROPOSALS = 5  # a week; good calls beyond these wait for the next check
+SHARE_TO_READ = 0.3  # of the limit, kept from the first scores to read official rules
 
 SOURCES = {
     "BDNS": lambda today, seen, who: bdns.fetch_open_calls(today, seen, who.words, who.applicants),
@@ -36,7 +50,7 @@ def load_profile() -> str:
 
 
 def cannot_wait(entry: Entry, today: date) -> bool:
-    return entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today)
+    return not entry.id.startswith(private_funders.PREFIX) and timing.cannot_wait(entry.call, today)
 
 
 def soonest_first(call: Call) -> str:
@@ -75,7 +89,10 @@ def main() -> None:
     words = profiles.split_words(os.environ.get("SEARCH_WORDS", ""))
     if words:
         who = replace(who, words=words)
-    print(f"BDNS: {len(who.words)} topic searches")
+    print(
+        f"Profile: {len(who.words)} BDNS topic searches, {len(who.applicants)} kinds of applicant, "
+        f"{len(who.unwanted)} title filters"
+    )
     profile = who.text
     budget = Budget(limit_from_env())
     search_limit = discover.limit_from_env()
@@ -119,22 +136,29 @@ def main() -> None:
     if not args.dry_run:
         watch.save()  # straight away, because reading the pages was paid for
 
+    calls += private_funders.to_score(history.entries, current, today)
+
+    # The profile's own fixed filters, which need no AI.
+    wanted = []
+    for call in calls:
+        if why := who.discards(call):
+            history.record(call, scoring.Verdict(score=0, reason=why), today, current)
+        else:
+            wanted.append(call)
+    print(f"Discarded by the profile's filters: {len(calls) - len(wanted)}")
+    calls = wanted
+
     # Shown to the model as examples for new calls. It isn't in the fingerprint, so a comment
     # never pays for old calls again.
     team = Feedback(args.data)
     team.load()
     examples = team.prompt()
 
-    def judge(some: list[Call]) -> tuple[list[scoring.Outcome], BaseException | None]:
-        return scoring.score_all(
-            client, budget, profile, some, today, feedback=examples
-        )
-
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
-    with budget.holding(SHARE_OF_BUDGET):
-        outcomes, stopped = judge(calls)
+    with budget.holding(SHARE_TO_READ + SHARE_OF_BUDGET):
+        outcomes, stopped = scoring.score_all(client, budget, profile, calls, today, feedback=examples)
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if outcome.status == "scored":
@@ -156,23 +180,21 @@ def main() -> None:
         problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
     print(f"Scored {checked} calls, {unscored} could not be scored")
 
+    if not args.dry_run:
+        history.save()  # straight away, because the scores were paid for
+    reader = Reader()
+    with budget.holding(SHARE_OF_BUDGET):
+        unread = rules.read_waiting(client, budget, profile, history, today, current, reader)
+    if monthly and unread:
+        problems.append(f"Quedan {unread} convocatorias prometedoras con las bases por leer.")
     if monthly:
-        # No AI and no network here: a fixed list, re-recorded so it survives a new fingerprint.
-        for funder in private_funders.FUNDERS:
-            call, verdict = private_funders.to_entry(funder, today)
-            sent = private_funders.take_yearly_entries(history.entries, call.id)
-            history.record(call, verdict, today, current)
-            entry = history.entries[call.id]
-            entry.sent = entry.sent or sent
-            if private_funders.due_again(entry.sent, today):
-                entry.sent = ""
+        problems += rules.nearly(history, current, today)
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
         team.add_new(
             [e for e in history.entries.values() if e.settings == current],
             today,
-            judge=lambda some: judge(some)[0],
         )
         team.save()
     problems += team.problems
@@ -183,7 +205,7 @@ def main() -> None:
     reopened = set()
     for entry in history.waiting(current, 0, today):
         old = editions.earlier_edition(entry, watched, today)
-        if old and entry.source != private_funders.SOURCE:
+        if old and not entry.id.startswith(private_funders.PREFIX):
             reopened.add(entry.id)
             if not entry.reason.startswith(NEW_EDITION):
                 entry.reason = f"{NEW_EDITION} de «{old.title[:120]}», que se guardó. {entry.reason}"
@@ -194,11 +216,12 @@ def main() -> None:
         if entry.id in reopened
         or (entry.score >= scoring.MIN_SCORE and (monthly or cannot_wait(entry, today)))
     ]
-    # Best first and private funders last, in case the limit is reached on the way.
-    due.sort(key=lambda e: (e.source == private_funders.SOURCE, -e.score))
+    # Best first, in case the limit is reached on the way.
+    due.sort(key=lambda e: (e.id not in reopened, -e.score, soonest_first(e.call)))
+    del due[MAX_PROPOSALS * (timing.weeks_covered(history.last_digest, today) if monthly else 1) :]
     guides = Guides(args.data)
     without = guides.write_missing(
-        client, budget, profile, [e.call for e in due], today, current
+        client, budget, profile, [e.call for e in due], today, current, reader
     )
     print(f"Details: {len(due) - without} of {len(due)} calls to send have them")
     if not args.dry_run:

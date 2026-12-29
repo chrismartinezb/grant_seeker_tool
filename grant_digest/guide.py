@@ -26,7 +26,7 @@ from .usage import Budget, LimitReached
 
 MAX_TOKENS = 8000
 MIN_QUOTE = 12  # letters and digits; anything shorter could match by chance
-SHARE_OF_BUDGET = 0.3  # set aside from scoring, so that what is sent can be explained
+SHARE_OF_BUDGET = 0.2  # set aside until the end, so that what is sent can be explained
 
 INSTRUCTIONS = """You help a small association decide what to do about one grant. A volunteer will
 act on what you write, without reading the official text first.
@@ -195,12 +195,12 @@ class Guides:
         calls: list[Call],
         today: date,
         settings: str,
+        reader: Reader,
     ) -> int:
         """Write the details these calls lack, in order, and return how many are still missing.
 
         One at a time, so that the worst-case cost set aside for one doesn't block the others.
         """
-        reader = Reader()
         missing = 0
         for call in calls:
             if self.get(call.id, settings):
@@ -274,7 +274,7 @@ def main() -> None:
         call = bdns.to_call(number, bdns.fetch_detail(number))
     elif source == "private":
         funder = next(f for f in private_funders.FUNDERS if f.slug == number)
-        call = private_funders.to_entry(funder, today)[0]
+        call = private_funders.to_call(funder, today)
     else:
         found = eu.fetch_open_calls(today, set()) + eu.fetch_pass_through_grants(today, set())
         call = next(c for c in found if c.id == call_id)

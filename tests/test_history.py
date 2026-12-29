@@ -22,26 +22,35 @@ def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
     assert "PRIVATE-PROFILE" not in (path / "history.csv").read_text()
 
 
+def funder(monkeypatch):
+    """One funder in the hand-kept list, and no other source with anything new."""
+    only(monkeypatch)
+    listed = private_funders.Funder(
+        slug="x", name="Fundación X", link="https://x.example", amount="", who="", opens="Continuo",
+        closes="", confirmed_open=True, checked="2026-12-01",
+    )  # fmt: skip
+    monkeypatch.setattr(private_funders, "FUNDERS", [listed])
+
+
 def test_private_funders_are_not_resent_after_a_profile_change(run):  # noqa: F811
     path, sent, monkeypatch = run
-    only(monkeypatch)  # a healthy source with no AI matches, to isolate the private section
+    funder(monkeypatch)
     on(monkeypatch, 2027, 1, 4)
     cli.main()
-    assert "Fundaciones y becas privadas" in sent[0]
+    assert "Fundación X" in sent[0]
     sent.clear()
 
     monkeypatch.setenv("ORG_PROFILE", "changed")
     on(monkeypatch, 2027, 2, 1)  # next month's digest, with the profile now changed
     cli.main()
-    assert "ha cambiado" in sent[0]  # the AI side is checked again...
-    assert "Fundaciones y becas privadas" not in sent[0]  # ...but the funders aren't shown twice
-    ids = {f"private:{f.slug}" for f in private_funders.FUNDERS}
-    assert all(History(path).entries[i].sent for i in ids)
+    assert "ha cambiado" in sent[0] and "Fundación X" not in sent[0]
+    entry = History(path).entries["private:x"]
+    assert entry.sent == "2027-01-04" and entry.checked == "2027-02-01"
 
 
 def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
     _, sent, monkeypatch = run
-    only(monkeypatch)
+    funder(monkeypatch)
     for year, month, day, shown in [
         (2026, 12, 7, True),
         (2027, 1, 4, False),
@@ -50,25 +59,22 @@ def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
         sent.clear()
         on(monkeypatch, year, month, day)
         cli.main()
-        assert ("Fundaciones y becas privadas" in sent[0]) is shown
+        assert ("Fundación X" in sent[0]) is shown
 
 
 def test_funders_sent_under_the_old_yearly_ids_are_not_sent_again(run):  # noqa: F811
     path, sent, monkeypatch = run
-    only(monkeypatch)
+    funder(monkeypatch)
     on(monkeypatch, 2026, 12, 7)
     cli.main()
     history = History(path)
-    for key in [k for k in history.entries if k.startswith("private:")]:
-        entry = history.entries.pop(key)
-        entry.id = f"{key}:2026"
-        history.entries[entry.id] = entry
+    entry = history.entries.pop("private:x")
+    entry.id = "private:x:2026"
+    history.entries[entry.id] = entry
     history.save()
     sent.clear()
 
     on(monkeypatch, 2027, 1, 4)
     cli.main()
-    assert "Fundaciones y becas privadas" not in sent[0]
-    entries = History(path).entries
-    assert all(entries[f"private:{f.slug}"].sent == "2026-12-07" for f in private_funders.FUNDERS)
-    assert not any(key.endswith(":2026") for key in entries)
+    assert "Fundación X" not in sent[0]
+    assert "private:x:2026" not in History(path).entries

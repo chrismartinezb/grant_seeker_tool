@@ -12,6 +12,7 @@ class Call:
     link: str
     deadline: str  # text for people: an ISO date, or the portal's own wording
     details: str = ""  # extra facts that help the scoring
+    budget: float | None = None  # EUR for the whole call, when the portal gives it
 
     @property
     def closes(self) -> date | None:

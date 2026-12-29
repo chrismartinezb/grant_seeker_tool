@@ -5,16 +5,22 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import bdns, discover, eu, guide, pages, private_funders, scoring, telegram, timing
+from grant_digest import (
+    bdns,
+    discover,
+    eu,
+    guide,
+    pages,
+    private_funders,
+    rules,
+    scoring,
+    telegram,
+    timing,
+)
 from grant_digest.models import Call
 from grant_digest.official import Official
 from grant_digest.scoring import Verdict
 from grant_digest.state import History
-
-
-def private_ids():
-    return {f"private:{f.slug}" for f in private_funders.FUNDERS}
-
 
 TODAY = date(2026, 12, 29)
 OPEN = {
@@ -256,25 +262,13 @@ def test_fetch_pass_through_grants_dedupes_by_reference_and_filters_seen(monkeyp
 
 
 def test_messages_are_escaped_ranked_and_split():
-    matches = [(call(n, "<b>&" + "x" * 290), Verdict(score=6 + n % 3, reason="r" * 400)) for n in range(20)]
+    matches = [(call(n, "<b>&" + "x" * 290), Verdict(score=3 + n % 3, reason="r" * 400)) for n in range(20)]
     messages = telegram.build_messages(matches, [])
     assert len(messages) > 1
     assert all(len(m) <= telegram.MAX_LENGTH for m in messages)
     assert "&lt;b&gt;&amp;x" in messages[0]
-    assert messages[0].index("8/10") < messages[0].index("https://")
+    assert messages[0].index("5/5") < messages[0].index("https://")
 
-
-def test_private_funders_get_their_own_section_without_a_score():
-    ai_match = (call(1, "AICALL"), Verdict(score=8, reason="encaja"))
-    private_call = Call(
-        "private:x", private_funders.SOURCE, "Fundación X", "https://x.example", "Continuo"
-    )
-    private_match = (private_call, Verdict(score=10, reason="Abierto · 1-2 € · asociaciones"))
-    text = "\n\n".join(telegram.build_messages([ai_match, private_match], []))
-    assert "Fundaciones y becas privadas: 1" in text
-    assert "Fundación X" in text and "Abierto" in text
-    assert "8/10" in text  # the AI match still shows its score
-    assert "10/10" not in text  # but the private funder doesn't
 
 
 def test_telegram_errors_never_contain_the_token(monkeypatch):
@@ -286,6 +280,22 @@ def test_telegram_errors_never_contain_the_token(monkeypatch):
         telegram.send("123:SECRET", "1", ["hi"])
     assert "SECRET" not in str(error.value)
     assert error.value.__suppress_context__
+
+
+PAYS = "La ayuda cubre la totalidad de los gastos del proyecto"
+
+
+def reading(**changes):
+    """What the model answers about the official rules, all good unless changed."""
+    unknown = rules.Fact(text="", quote="")
+    answer = dict.fromkeys(("advance", "fees", "age", "partners", "amount", "closes"), unknown)
+    answer |= {
+        "pays": rules.Fact(text="la totalidad", quote=PAYS),
+        "project": "encaja con el Proyecto X",
+        "applicants": [rules.Applicant(name="Asociación", can_apply="yes", why="")],
+        "broken": [], "doubts": [], "too_late": False, "score": 5,
+    }  # fmt: skip
+    return rules.Reading(**(answer | changes))
 
 
 @pytest.fixture
@@ -303,10 +313,12 @@ def run(monkeypatch, tmp_path):
         cli, "SOURCES",
         {"BDNS": broken, "UE": lambda today, seen, who: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
-    verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
+    verdicts = {"eu:1": Verdict(score=5, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
-    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id, link="": Official("texto"))
+    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id, link="": Official(PAYS))
+    monkeypatch.setattr(rules, "ask", lambda *_: reading())
+    monkeypatch.setattr(private_funders, "FUNDERS", [])
     monkeypatch.setattr(pages, "PAGES", [])
     monkeypatch.setattr(discover, "PAGES", [])
     monkeypatch.setattr(discover, "TOPICS", [])
@@ -330,7 +342,7 @@ def only(monkeypatch, *calls):
     monkeypatch.setattr(
         cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in calls if c.id not in seen]}
     )
-    monkeypatch.setattr(scoring, "score_call", lambda *_: Verdict(score=9, reason="encaja"))
+    monkeypatch.setattr(scoring, "score_call", lambda *_: Verdict(score=5, reason="encaja"))
 
 
 def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
@@ -339,8 +351,8 @@ def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
     cli.main()
     assert "PRIVATE" in sent[0] and "BDNS" in "".join(sent)
     entries = History(path).entries
-    assert set(entries) == {"eu:1", "eu:2"} | private_ids()  # the unscored call is retried
-    assert (entries["eu:1"].score, entries["eu:1"].reason) == (9, "encaja")
+    assert set(entries) == {"eu:1", "eu:2"}  # the unscored call is retried
+    assert entries["eu:1"].score == 5 and "encaja" in entries["eu:1"].reason
     assert (entries["eu:1"].checked, entries["eu:1"].sent) == ("2027-01-04", "2027-01-04")
     assert entries["eu:2"].sent == ""
     assert "PRIVATE" not in capsys.readouterr().out  # logs show counts only
