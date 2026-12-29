@@ -152,9 +152,9 @@ def score_all(
             in_flight += 1
         try:
             while True:
-                if stopped[0] is not None:
-                    outcomes[index] = Outcome(None, "stopped")
-                    return
+                # No check of `stopped` here: a call that hasn't been tried yet always gets a
+                # real attempt, even if another call concurrently just gave up. Skipping it
+                # instead would make which calls get scored depend on thread-scheduling luck.
                 try:
                     verdict = score_call(client, budget, profile, call, today, looking_for)
                     outcomes[index] = Outcome(verdict, "scored" if verdict else "unusable")
