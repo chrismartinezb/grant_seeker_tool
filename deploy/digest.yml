@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write # to save the history
+  id-token: write # to sign in to Google without a key, only for the optional feedback sheet
 
 concurrency:
   group: digest
@@ -43,6 +44,20 @@ jobs:
           python-version: "3.13"
       - run: pip install -r tool/requirements.txt
 
+      # Optional, for the team's feedback sheet. If it fails, the check runs without the sheet.
+      - name: Sign in to Google
+        id: google
+        if: ${{ vars.FEEDBACK_SHEET_ID }}
+        continue-on-error: true
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GOOGLE_PROVIDER }}
+          service_account: ${{ vars.GOOGLE_ROBOT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/spreadsheets
+          create_credentials_file: false
+          export_environment_variables: false
+
       - name: Check for grants
         working-directory: tool
         env:
@@ -51,6 +66,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ORG_PROFILE: ${{ secrets.ORG_PROFILE }}
           MAX_USD_PER_RUN: ${{ vars.MAX_USD_PER_RUN }} # optional, 2.50 if not set
+          FEEDBACK_SHEET_ID: ${{ vars.FEEDBACK_SHEET_ID }}
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: python -m grant_digest --data "$GITHUB_WORKSPACE/private/data" ${{ inputs.digest && '--digest' || '' }}
 
       # Also after a failure, so that calls already paid for are not scored again.

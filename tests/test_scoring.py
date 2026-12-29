@@ -13,7 +13,7 @@ def test_rules_cover_the_new_cases(rules):
 
 
 def test_score_all_keeps_order_and_reports_each_outcome(monkeypatch):
-    def score(client, budget, profile, found, today, looking_for=""):
+    def score(client, budget, profile, found, today, looking_for="", feedback=""):
         if found.id == "eu:1":
             return scoring.Verdict(score=9, reason="a")
         if found.id == "eu:2":
@@ -34,7 +34,7 @@ def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch)
     one_tried = threading.Event()
     attempts = {"eu:2": 0}
 
-    def score(client, budget, profile, found, today, looking_for=""):
+    def score(client, budget, profile, found, today, looking_for="", feedback=""):
         if found.id == "eu:1":
             one_tried.wait(timeout=2)  # let eu:2 hit the limit first
             return scoring.Verdict(score=9, reason="first")
@@ -53,7 +53,7 @@ def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch)
 
 
 def test_score_all_does_not_deadlock_when_every_worker_hits_the_limit_at_once(monkeypatch):
-    def always_limited(client, budget, profile, found, today, looking_for=""):
+    def always_limited(client, budget, profile, found, today, looking_for="", feedback=""):
         raise LimitReached("x")
 
     monkeypatch.setattr(scoring, "score_call", always_limited)

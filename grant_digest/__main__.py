@@ -8,6 +8,7 @@ import anthropic
 import requests
 
 from . import bdns, eu, private_funders, scoring, settings, telegram, timing
+from .feedback import Feedback
 from .models import Call
 from .state import History
 from .usage import Budget, LimitReached, limit_from_env
@@ -117,10 +118,17 @@ def main() -> None:
             telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit("Every source failed.")
 
+    # Shown to the model as examples for new calls. It isn't in the fingerprint, so a comment
+    # never pays for old calls again.
+    team = Feedback(args.data)
+    team.load()
+
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
-    outcomes, stopped = scoring.score_all(client, budget, profile, calls, today, wanted.looking_for)
+    outcomes, stopped = scoring.score_all(
+        client, budget, profile, calls, today, wanted.looking_for, feedback=team.prompt()
+    )
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if outcome.status == "scored":
@@ -155,6 +163,9 @@ def main() -> None:
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
+        team.add_new([e for e in history.entries.values() if e.settings == current], today)
+        team.save()
+    problems += team.problems
 
     due = [
         entry
@@ -163,7 +174,7 @@ def main() -> None:
         or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
     ]
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
-    footer = f"{describe_search(wanted, terms)}\n{usage}"
+    footer = "\n".join(filter(None, [describe_search(wanted, terms), team.summary(), usage]))
     messages = telegram.build_messages(
         [(entry.call, entry.verdict) for entry in due], problems, footer, monthly
     )
