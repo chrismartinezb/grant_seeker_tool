@@ -7,17 +7,20 @@ from pathlib import Path
 import anthropic
 import requests
 
-from . import bdns, eu, private_funders, scoring, telegram, timing
+from . import bdns, editions, eu, private_funders, scoring, telegram, timing
+from . import profile as profiles
 from .feedback import Feedback
 from .guide import SHARE_OF_BUDGET, Guides
 from .models import Call
-from .state import History
+from .state import Entry, History
 from .usage import Budget, LimitReached, limit_from_env
 
+NEW_EDITION = "Parece una nueva edición"
+
 SOURCES = {
-    "BDNS": lambda today, seen: bdns.fetch_open_calls(today, seen, bdns.KEYWORDS),
-    "UE": eu.fetch_open_calls,
-    "UE-TERCEROS": eu.fetch_pass_through_grants,
+    "BDNS": lambda today, seen, who: bdns.fetch_open_calls(today, seen, who.words, who.applicants),
+    "UE": lambda today, seen, who: eu.fetch_open_calls(today, seen),
+    "UE-TERCEROS": lambda today, seen, who: eu.fetch_pass_through_grants(today, seen),
 }
 
 
@@ -29,6 +32,10 @@ def load_profile() -> str:
     if os.environ.get("GITHUB_ACTIONS"):
         sys.exit("The ORG_PROFILE secret is missing.")
     return Path(os.environ.get("PROFILE_PATH", "profile.example.md")).read_text(encoding="utf-8")
+
+
+def cannot_wait(entry: Entry, today: date) -> bool:
+    return entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today)
 
 
 def soonest_first(call: Call) -> str:
@@ -58,7 +65,12 @@ def main() -> None:
     if not args.dry_run and not (token and chat_id):
         sys.exit("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.")
 
-    profile = load_profile()
+    secret = load_profile()
+    try:
+        who = profiles.read(secret)
+    except ValueError as error:
+        sys.exit(f"The profile can't be read: {error}.")
+    profile = who.text
     budget = Budget(limit_from_env())
     client = anthropic.Anthropic()
     history = History(args.data)
@@ -67,7 +79,7 @@ def main() -> None:
 
     # From here on, log counts only: titles, scores and reasons must stay private.
     problems: list[str] = []
-    current = scoring.fingerprint(token, profile)
+    current = scoring.fingerprint(token, secret)
     seen = history.checked_with(current)
     if history.entries and not seen:
         print("The profile or the scoring changed: every open call is checked again")
@@ -77,7 +89,7 @@ def main() -> None:
     calls, failed = [], 0
     for name, fetch in SOURCES.items():
         try:
-            found = fetch(today, seen)
+            found = fetch(today, seen, who)
         except (requests.RequestException, ValueError, KeyError) as error:
             print(f"{name}: failed ({type(error).__name__})")
             failed += 1
@@ -148,11 +160,22 @@ def main() -> None:
         team.save()
     problems += team.problems
 
+    # A new edition of a grant that came too late is always sent, and straight away.
+    asked = {a.id for a in team.answers.values() if editions.wanted_again(a.reason)}
+    watched = [e for e in history.entries.values() if e.too_late or e.id in asked]
+    reopened = set()
+    for entry in history.waiting(current, 0, today):
+        old = editions.earlier_edition(entry, watched, today)
+        if old and entry.source != private_funders.SOURCE:
+            reopened.add(entry.id)
+            if not entry.reason.startswith(NEW_EDITION):
+                entry.reason = f"{NEW_EDITION} de «{old.title[:120]}», que se guardó. {entry.reason}"
+
     due = [
         entry
-        for entry in history.waiting(current, scoring.MIN_SCORE, today)
-        if monthly
-        or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
+        for entry in history.waiting(current, 0, today)
+        if entry.id in reopened
+        or (entry.score >= scoring.MIN_SCORE and (monthly or cannot_wait(entry, today)))
     ]
     # Best first and private funders last, in case the limit is reached on the way.
     due.sort(key=lambda e: (e.source == private_funders.SOURCE, -e.score))

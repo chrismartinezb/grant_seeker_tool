@@ -1,6 +1,7 @@
 import pytest
 
-from grant_digest import prefilter
+from grant_digest import bdns, prefilter
+from tests.test_digest import OPEN, TODAY
 
 
 @pytest.mark.parametrize(
@@ -40,3 +41,19 @@ def test_only_the_headline_is_read_when_a_title_carries_the_description():
     title = "Call for Community Projects\n\nWe work with students, start-ups and SMEs."
     assert not prefilter.for_individuals(title)
     assert not prefilter.for_companies(title)
+
+
+@pytest.mark.parametrize(
+    "who, applicants, reason",
+    [
+        ("PYME Y PERSONAS FÍSICAS QUE DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "empresa"), None),
+        ("PERSONAS FÍSICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "persona"), None),
+        ("PERSONAS FÍSICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "empresa"), "applicant not eligible"),
+        ("GRAN EMPRESA", ("asociación", "empresa", "persona"), "applicant not eligible"),
+    ],
+)
+def test_other_applicants_widen_what_is_kept(who, applicants, reason):
+    detail = OPEN | {"tiposBeneficiarios": [{"descripcion": who}], "descripcion": "Becas de creación"}
+    if "persona" not in applicants and reason is None:
+        detail["descripcion"] = "Ayudas a la creación"
+    assert bdns.rejection_reason(detail, TODAY, applicants) == reason

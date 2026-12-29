@@ -38,7 +38,7 @@ def call(n=1, title="Clima", deadline="2027-06-30"):
         ({"fechaFinSolicitud": None, "abierto": False, "textFin": "20 días hábiles"}, None),
         ({"fechaFinSolicitud": None, "abierto": False}, "closed"),
         ({"tipoConvocatoria": "Concesión directa - nominativa"}, "not competitive"),
-        ({"tiposBeneficiarios": [{"descripcion": "PERSONAS FÍSICAS"}]}, "legal entities not eligible"),
+        ({"tiposBeneficiarios": [{"descripcion": "PERSONAS FÍSICAS"}]}, "applicant not eligible"),
         ({"tiposBeneficiarios": None}, None),
     ],
 )
@@ -141,7 +141,7 @@ def test_to_call_appends_the_bulletin_date_only_for_text_only_deadlines():
 
 
 def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
-    monkeypatch.setattr(bdns, "search_ids", lambda today, keywords: ["1", "2", "3"])
+    monkeypatch.setattr(bdns, "search_ids", lambda today, keywords, applicants: ["1", "2", "3"])
     details = {
         "1": OPEN | {"descripcion": "A"},
         "2": OPEN | {"descripcion": "B", "tipoConvocatoria": "Concesión directa - nominativa"},
@@ -293,7 +293,7 @@ def run(monkeypatch, tmp_path):
     """Run the whole program with fake portals, scoring and Telegram."""
     path, sent = tmp_path / "private", []
 
-    def broken(today, seen):
+    def broken(today, seen, who):
         raise requests.ConnectionError
 
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(path)])
@@ -301,7 +301,7 @@ def run(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "x")
     monkeypatch.setattr(
         cli, "SOURCES",
-        {"BDNS": broken, "UE": lambda today, seen: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
+        {"BDNS": broken, "UE": lambda today, seen, who: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
@@ -325,7 +325,7 @@ def on(monkeypatch, year, month, day):
 def only(monkeypatch, *calls):
     """Make one healthy source that offers these calls, all of them a good fit."""
     monkeypatch.setattr(
-        cli, "SOURCES", {"UE": lambda today, seen: [c for c in calls if c.id not in seen]}
+        cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in calls if c.id not in seen]}
     )
     monkeypatch.setattr(scoring, "score_call", lambda *_: Verdict(score=9, reason="encaja"))
 
@@ -418,8 +418,8 @@ def test_one_digest_a_month(last, today, due):
 def test_time_to_apply_is_counted_from_the_next_digest():
     today = date(2027, 1, 11)
     assert timing.next_digest(today) == date(2027, 2, 1)
-    assert timing.cannot_wait(call(deadline="2027-02-07"), today)
-    assert not timing.cannot_wait(call(deadline="2027-02-08"), today)
+    assert timing.cannot_wait(call(deadline="2027-02-21"), today)
+    assert not timing.cannot_wait(call(deadline="2027-02-22"), today)
 
 
 def test_titles_cannot_become_spreadsheet_formulas(tmp_path):

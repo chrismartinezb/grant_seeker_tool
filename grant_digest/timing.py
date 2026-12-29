@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from .models import Call
 
-TIME_TO_APPLY = timedelta(days=7)
+TIME_TO_APPLY = timedelta(days=21)  # what a small team needs to prepare an application
 
 
 def digest_is_due(last: date | None, today: date) -> bool:

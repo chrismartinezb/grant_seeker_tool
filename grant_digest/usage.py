@@ -21,6 +21,9 @@ PRICES = {
 }
 
 DEFAULT_LIMIT_USD = 2.50
+# Text kept in the cache for five minutes costs this many times the input price.
+CACHE_WRITE = 1.25
+CACHE_READ = 0.1  # less on the newest models, so the estimate is never too low
 SCHEMA_TOKENS = 1500  # allowance for the output format the API adds to the prompt
 
 
@@ -34,7 +37,11 @@ def cost(model: str, input_tokens: int, output_tokens: int) -> float:
 
 
 def cost_of(model: str, usage: Usage) -> float:
-    return cost(model, usage.input_tokens, usage.output_tokens)
+    written = getattr(usage, "cache_creation_input_tokens", None) or 0
+    read = getattr(usage, "cache_read_input_tokens", None) or 0
+    price_in, _ = PRICES[model]
+    cached = (written * CACHE_WRITE + read * CACHE_READ) * price_in / 1e6
+    return cost(model, usage.input_tokens, usage.output_tokens) + cached
 
 
 def limit_from_env() -> float:
@@ -79,7 +86,8 @@ class Budget:
     ) -> ParsedMessage:
         # A token is at least one byte, so the byte count can't be too low.
         prompt = json.dumps([request["system"], request["messages"]], ensure_ascii=False)
-        worst = cost(model, len(prompt.encode()) + SCHEMA_TOKENS, max_tokens)
+        most = (len(prompt.encode()) + SCHEMA_TOKENS) * CACHE_WRITE
+        worst = cost(model, math.ceil(most), max_tokens)
         with self._lock:
             if self.spent + self._reserved + worst > self.limit:
                 raise LimitReached(f"the ${self.limit:.2f} limit")

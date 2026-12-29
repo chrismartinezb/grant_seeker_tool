@@ -31,6 +31,10 @@ class Google:
             self.rows += [[str(v) for v in row] for row in json["values"]]
         elif "/values/" in url:
             data = {"values": self.rows}
+        elif url.endswith("/values:batchUpdate"):
+            for write in json["data"]:
+                column, number = ord(write["range"][0]) - ord("A"), int(write["range"][1:])
+                self.rows[number - 1][column] = str(write["values"][0][0])
         elif url.endswith(":batchUpdate"):
             for request in json["requests"]:
                 if "insertDimension" in request:
@@ -276,7 +280,8 @@ def test_the_model_sees_the_examples_and_the_budget_counts_them():
     scoring.ask(client, Budget(1.0), "p", call, TODAY)
     scoring.ask(client, Budget(1.0), "p", call, TODAY, feedback="EXAMPLES")
     plain, shown = (request["messages"][0]["content"] for request in client.sent)
-    assert shown == f"EXAMPLES\n\nThe call to judge:\n{plain}"
+    assert shown[0]["text"] == "EXAMPLES\n\nThe call to judge:" and shown[0]["cache_control"]
+    assert shown[1:] == plain  # the examples come first, so that they can be cached
     assert client.sent[0]["system"] == client.sent[1]["system"]
     with pytest.raises(scoring.LimitReached):
         scoring.ask(client, Budget(0.11), "p", call, TODAY, feedback="x" * 20_000)
@@ -294,7 +299,7 @@ def run(google, monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(tmp_path)])
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ORG_PROFILE", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(name, "x")
-    monkeypatch.setattr(cli, "SOURCES", {"UE": lambda today, seen: [c for c in offered if c.id not in seen]})
+    monkeypatch.setattr(cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in offered if c.id not in seen]})
     monkeypatch.setattr(scoring, "score_call", score)
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     return offered, scored, sent
@@ -335,3 +340,32 @@ def test_a_dry_run_does_not_write_to_the_sheet(run, google, monkeypatch, tmp_pat
     cli.main()
     assert not google.rows
     assert not (tmp_path / "feedback.csv").exists()
+
+
+@pytest.mark.parametrize("typed", ["Quizá", "quizas", "QUIZÁS."])
+def test_every_way_to_write_maybe_counts(typed):
+    assert feedback._decision(typed) == "quizás"
+
+
+def test_a_rescore_updates_the_ai_columns_and_nothing_else(google, tmp_path):
+    load(tmp_path).add_new([entry(1), entry(2)], TODAY, judge)
+    google.answer("eu:1", "no", "TEMA")
+    team = load(tmp_path)
+    google.rows[1:] = reversed(google.rows[1:])  # somebody sorts the sheet during the scoring
+    before = {row[-1]: list(row) for row in google.rows[1:]}
+    rescored = entry(1, score=1)
+    rescored.reason = "TEMA: no encaja"
+    team.add_new([rescored, entry(2)], TODAY, judge)
+    after = {row[-1]: row for row in google.rows[1:]}
+    assert after["eu:1"][5:7] == ["1", "TEMA: no encaja"]
+    assert after["eu:1"][:5] + after["eu:1"][7:] == before["eu:1"][:5] + before["eu:1"][7:]
+    assert after["eu:2"] == before["eu:2"]
+    assert team.answers["eu:1"].reason == "TEMA"
+
+
+def test_a_rescore_works_on_a_sheet_made_before_the_kind_column(google, tmp_path):
+    google.rows = [list(OLD_COLUMNS), ["2027-01-04", "A", "l", "2027-06-30", "6", "viejo", "no", "TEMA", "Ana", "eu:1"]]
+    load(tmp_path).add_new([entry(1, score=2), entry(2)], TODAY, judge)
+    row = next(r for r in google.rows if r[-1] == "eu:1")
+    assert google.rows[0] == feedback.COLUMNS
+    assert row == ["2027-01-04", "pública", "A", "l", "2027-06-30", "2", "motivo", "no", "TEMA", "Ana", "eu:1"]

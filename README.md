@@ -63,7 +63,7 @@ Try it on one call, without sending anything: `python -m grant_digest.guide bdns
 Some calls open and close within a month. In a year of matching BDNS calls (December 2025 to
 December 2026, the 56 with an end date), checking every 30 days would have missed about 14%,
 and every 7 days under 1%. So the first run of each month sends the digest, and the other weekly
-runs stay silent unless a good call closes before the next digest or within a week after it, the
+runs stay silent unless a good call closes before the next digest or within three weeks after it, the
 profile or the scoring changed, or something failed. Deadlines published only as text are sent straight away.
 
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
@@ -73,8 +73,21 @@ call to it is a classification task.
 
 - **The association:** edit the `ORG_PROFILE` secret. At the next run open calls are scored again,
   and calls already sent are not sent again.
-- **BDNS search words:** `KEYWORDS`, `FIXED_SEARCHES` and the regions, national and Madrid, are set
-  in `grant_digest/bdns.py`. EU calls are all read, so they need no search words.
+- **Topics and rules:** the profile can say what the association is looking for and give rules of its
+  own, such as what share of the costs a grant must pay. They win over the built-in scoring guide.
+- **BDNS search words:** end the profile with `Palabras de búsqueda:` and one search per line, or
+  leave it out to use `KEYWORDS` in `grant_digest/bdns.py`. `FIXED_SEARCHES` and the regions, national
+  and Madrid, are set there too. EU calls are all read, so they need no search words.
+- **Who applies:** a line such as `Tipos de solicitante: asociación, empresa, persona` after the
+  description also keeps BDNS calls for small companies and individuals. Without it, only
+  associations.
+
+## Watch for the next edition
+
+A grant that suits the association but leaves too little time to apply is marked in the history. So is
+one whose comment in the feedback sheet gives `PLAZO` as a reason or asks for the "próxima edición".
+Once it has closed, a new call with the same EU identifier or nearly the same title, years aside, is
+sent straight away, whatever its score. Titles can repeat between towns, so check that it is the same one.
 
 ## Learn from the team's feedback
 
@@ -87,6 +100,8 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
    calls. Nothing is trained.
 
+- **After a re-score**, the score and reason of the calls already in the sheet are updated. The team's own columns are never
+  touched.
 - **Cost:** a comment only affects calls that haven't been scored yet. The examples are limited to
   4,000 characters, about half a cent per call, and count towards the spending limit.
 - **Untrusted text:** comments are passed as data, and can't change the eligibility rules in the

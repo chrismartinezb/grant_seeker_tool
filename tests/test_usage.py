@@ -105,3 +105,10 @@ def test_soonest_deadline_is_scored_first():
     dates = ["2027-03-01", "20 días hábiles", "2027-01-01"]
     ordered = sorted((replace(call(), deadline=d) for d in dates), key=soonest_first)
     assert [c.deadline for c in ordered] == ["20 días hábiles", "2027-01-01", "2027-03-01"]
+
+
+def test_cached_text_is_counted_too():
+    tokens = SimpleNamespace(
+        input_tokens=0, output_tokens=0, cache_creation_input_tokens=1_000_000, cache_read_input_tokens=1_000_000
+    )
+    assert usage.cost_of("claude-opus-5-6", tokens) == pytest.approx(4 * 1.25 + 4 * 0.1)
