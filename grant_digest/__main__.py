@@ -88,9 +88,9 @@ def main() -> None:
     current = settings.fingerprint(token, profile, wanted)
     seen = history.checked_with(current)
     if history.entries and not seen:
-        print("The settings changed: every open call is checked again")
+        print("The settings or the scoring changed: every open call is checked again")
         when = "" if monthly else " Lo que encaje llegará en el próximo resumen mensual."
-        problems.append(f"La búsqueda ha cambiado: se revisa todo de nuevo.{when}")
+        problems.append(f"La búsqueda o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}")
     try:
         terms = settings.search_terms(client, budget, wanted.looking_for)
     except (LimitReached, anthropic.APIError, ValueError) as error:

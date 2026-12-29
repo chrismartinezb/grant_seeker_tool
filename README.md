@@ -19,13 +19,14 @@ People make every decision. The tool only finds and explains calls.
 2. **Filter** with plain rules: closed calls, direct awards, calls that exclude legal entities
    and calls whose title shows they are scholarships or internships are dropped before any AI is
    used. So are pass-through grants whose title names only companies (`prefilter.py`).
-3. **Score** each remaining call from 0 to 10 against the association's profile. A general grant
+3. **Score** each remaining call from 0 to 10 against the association's profile. For EU calls,
+   Claude also reads the first 3,000 characters of the official description. A general grant
    for local associations can score well even with no environmental angle; a grant limited to one
    city district scores 0 if the profile names a different district (6, with that reason, if the
    profile names none); a large research consortium is capped at 4; a call limited to a country
    the association isn't in scores 0.
 4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
-   not scored again unless the search or the profile changes.
+   not scored again unless the search, the profile, the model or the prompt changes.
 5. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
    funders that aren't searched for (see below).
 
@@ -144,6 +145,10 @@ python -m evals.judge reasons.csv
 ```
 
 It also runs from the Actions tab as **Evaluate the model**.
+
+**Measured before the latest change:** these results come from before Claude was sent the official
+EU descriptions, told to use only the supplied text and set to medium effort for every model. The
+EU calls in the evaluation set have no description yet, so it can't show whether that helps.
 
 **How the labels were made:** Claude drafted them from each call's title and summary data, without
 seeing any scores, and wrote the 16 judge tests. Both are awaiting human review. Until then, treat results as provisional: a

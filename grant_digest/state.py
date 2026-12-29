@@ -26,7 +26,7 @@ class Entry:
     reason: str
     checked: str  # ISO date
     sent: str  # ISO date, or empty
-    settings: str  # fingerprint of the profile and search it was scored with
+    settings: str  # fingerprint of the profile, search, model and prompt it was scored with
 
     @property
     def call(self) -> Call:

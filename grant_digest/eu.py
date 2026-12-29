@@ -1,5 +1,6 @@
 """EU Funding & Tenders Portal."""
 
+import html
 import json
 import re
 import time
@@ -33,6 +34,7 @@ PASS_THROUGH_TYPE = "8"
 
 HTML_TAG = re.compile(r"<[^>]+>")
 DETAIL_LENGTH = 1500
+DESCRIPTION_LENGTH = 3000  # about half of the official descriptions are shorter than 2,400
 
 PROGRAMMES = {
     "43108390": "Horizon Europe",
@@ -97,6 +99,18 @@ def _keywords(metadata: dict) -> str:
     return ", ".join(values if isinstance(values, list) else [values])[:500]
 
 
+def _description(metadata: dict) -> str:
+    """The official text, which is HTML. Says so when it is missing or cut, so that the model
+    doesn't take silence for an answer."""
+    text = html.unescape(HTML_TAG.sub(" ", _first(metadata, "descriptionByte")))
+    text = " ".join(text.split())
+    if not text:
+        return "not provided by the portal"
+    if len(text) <= DESCRIPTION_LENGTH:
+        return text
+    return f"{text[:DESCRIPTION_LENGTH].rsplit(' ', 1)[0]} [cut here, the official text is longer]"
+
+
 def next_deadline(metadata: dict, today: date) -> str | None:
     """The next cut-off still ahead. A call can have several."""
     dates = metadata.get("deadlineDate") or []
@@ -132,6 +146,7 @@ def to_call(result: dict, today: date) -> Call | None:
                 f"Programme: {PROGRAMMES.get(programme, programme)}",
                 f"Type of action: {_first(metadata, 'typesOfAction')}",
                 f"Keywords: {_keywords(metadata)}",
+                f"Description: {_description(metadata)}",
             ]
         ),
     )
