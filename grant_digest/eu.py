@@ -26,6 +26,7 @@ PROGRAMMES = {
     "43252405": "LIFE",
     "43251814": "Creative Europe",
     "43251589": "CERV",
+    "43353764": "Erasmus+",
     "44181033": "EDF",
     "43637601": "PPPA",
 }
@@ -72,6 +73,12 @@ def _first(metadata: dict, key: str) -> str:
     return str(value or "")
 
 
+def _keywords(metadata: dict) -> str:
+    """The first entry is usually just the identifier again, so all are joined."""
+    values = metadata.get("keywords") or []
+    return ", ".join(values if isinstance(values, list) else [values])[:500]
+
+
 def next_deadline(metadata: dict, today: date) -> str | None:
     """The next cut-off still ahead. A call can have several."""
     dates = metadata.get("deadlineDate") or []
@@ -102,7 +109,7 @@ def to_call(result: dict, today: date) -> Call | None:
                 f"Identifier: {identifier}",
                 f"Programme: {PROGRAMMES.get(programme, programme)}",
                 f"Type of action: {_first(metadata, 'typesOfAction')}",
-                f"Keywords: {_first(metadata, 'keywords')[:500]}",
+                f"Keywords: {_keywords(metadata)}",
             ]
         ),
     )

@@ -19,6 +19,38 @@ People make every decision. The tool only finds and explains calls.
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
 call to it is a classification task.
 
+## Does the model choose well?
+
+`evals/calls.jsonl` holds 42 real calls from both portals, each labelled as worth sending or not
+to the made-up association in `profile.example.md`. Ten are worth sending. Many of the others are
+lookalikes chosen to be hard: environmental grants for another town, for schools, or for
+irrigation works.
+
+The evaluation uses the same prompt and score threshold as the weekly digest. It reports:
+
+- **Precision:** of the calls sent, how many were worth sending.
+- **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
+  extra message, so this matters most.
+- **Consistency:** how often three repeated runs give the same answer.
+- **Cost and speed** for each model.
+
+| System | Precision | Recall |
+|---|---|---|
+| Keyword baseline | 25% (13% to 43%) | 70% (40% to 89%) |
+
+Brackets show 95% intervals, which are wide because the set is small. Model results will be added
+after the first real run.
+
+```bash
+python -m evals.run --models claude-sonnet-5 claude-haiku-5-5
+```
+
+It also runs from the Actions tab as **Evaluate the model**.
+
+**How the labels were made:** Claude drafted them from each call's title and summary data, without
+seeing any scores, and they are awaiting human review. Until then, treat results as provisional: a
+Claude model may agree with labels drafted by Claude more than a person would.
+
 ## Keeping private data private
 
 This repository is public, so its code, history, workflow logs and artifacts are too.

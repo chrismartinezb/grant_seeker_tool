@@ -9,7 +9,6 @@ import requests
 
 from . import bdns, eu, scoring, state, telegram
 
-MIN_SCORE = 6
 SOURCES = {"BDNS": bdns.fetch_open_calls, "UE": eu.fetch_open_calls}
 
 
@@ -66,7 +65,7 @@ def main() -> None:
             unscored += 1
             continue
         checked.add(call.id)
-        if verdict.score >= MIN_SCORE:
+        if verdict.score >= scoring.MIN_SCORE:
             matches.append((call, verdict))
     if unscored:
         problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")

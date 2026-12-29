@@ -3,11 +3,13 @@
 from datetime import date
 
 import anthropic
+from anthropic.types import ParsedMessage
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import Call
 
 MODEL = "claude-sonnet-5"
+MIN_SCORE = 6  # calls scoring this or more are sent
 
 INSTRUCTIONS = """You screen public funding calls for the association described below.
 Judge whether it could realistically apply, not only whether the topic matches.
@@ -37,28 +39,32 @@ class Verdict(BaseModel):
     reason: str
 
 
+def ask(
+    client: anthropic.Anthropic, profile: str, call: Call, today: date, model: str = MODEL
+) -> ParsedMessage[Verdict]:
+    return client.messages.parse(
+        model=model,
+        max_tokens=4000,
+        system=INSTRUCTIONS.format(profile=profile),
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"Today: {today}\nTitle: {call.title}\n"
+                    f"Deadline: {call.deadline}\n{call.details}"
+                ),
+            }
+        ],
+        output_format=Verdict,
+    )
+
+
 def score_call(
     client: anthropic.Anthropic, profile: str, call: Call, today: date
 ) -> Verdict | None:
     """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
     try:
-        response = client.messages.parse(
-            model=MODEL,
-            max_tokens=4000,
-            system=INSTRUCTIONS.format(profile=profile),
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        f"Today: {today}\nTitle: {call.title}\n"
-                        f"Deadline: {call.deadline}\n{call.details}"
-                    ),
-                }
-            ],
-            output_format=Verdict,
-        )
+        response = ask(client, profile, call, today)
     except ValidationError:
         return None
-    if response.stop_reason != "end_turn":
-        return None
-    return response.parsed_output
+    return response.parsed_output if response.stop_reason == "end_turn" else None

@@ -1,0 +1,157 @@
+"""Measure how well a model picks the calls worth sending.
+
+    python -m evals.run --models claude-sonnet-5 claude-haiku-5-5
+    python -m evals.run --models            # keyword baseline only, no API key needed
+
+Everything here is public or made up, so the output may appear in public logs.
+"""
+
+import argparse
+import json
+import math
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from statistics import median
+
+import anthropic
+from pydantic import ValidationError
+
+from grant_digest import scoring
+from grant_digest.models import Call
+
+HERE = Path(__file__).parent
+PROFILE = HERE.parent / "profile.example.md"
+
+# USD per million tokens (input, output), checked December 2026.
+PRICES = {
+    "claude-sonnet-5": (2.00, 10.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6": (4.00, 20.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
+BASELINE_WORDS = re.compile(
+    r"clima|ambiental|sostenib|sensibiliz|divulga|comunicaci"
+    r"|environment|sustainab|awareness|engagement|communicat|disinformation",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class Result:
+    name: str
+    sent: list[list[bool]]  # one list of decisions per run
+    cost: float | None = None  # USD per 100 calls
+    seconds: list[float] = field(default_factory=list)
+    unusable: int = 0
+
+
+def load_cases() -> list[dict]:
+    lines = (HERE / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def to_call(case: dict) -> Call:
+    return Call(**{k: case[k] for k in ("id", "source", "title", "link", "deadline", "details")})
+
+
+def run_baseline(cases: list[dict]) -> Result:
+    return Result("Keyword baseline", [[bool(BASELINE_WORDS.search(c["title"])) for c in cases]])
+
+
+def run_model(client: anthropic.Anthropic, model: str, cases: list[dict], runs: int) -> Result:
+    profile = PROFILE.read_text(encoding="utf-8")
+    price_in, price_out = PRICES[model]
+
+    def judge(case: dict) -> tuple[bool | None, float, float]:
+        started = time.perf_counter()
+        try:
+            reply = scoring.ask(
+                client, profile, to_call(case), date.fromisoformat(case["today"]), model
+            )
+        except ValidationError:
+            return None, 0.0, time.perf_counter() - started
+        took = time.perf_counter() - started
+        usage = reply.usage
+        cost = (usage.input_tokens * price_in + usage.output_tokens * price_out) / 1e6
+        if reply.stop_reason != "end_turn" or reply.parsed_output is None:
+            return None, cost, took
+        return reply.parsed_output.score >= scoring.MIN_SCORE, cost, took
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(judge, cases * runs))
+    size = len(cases)
+    return Result(
+        name=model,
+        # An unusable reply would not reach Telegram that week, so it counts as not sent.
+        sent=[[r[0] is True for r in replies[i * size : (i + 1) * size]] for i in range(runs)],
+        cost=100 * sum(r[1] for r in replies) / len(replies),
+        seconds=[r[2] for r in replies],
+        unusable=sum(r[0] is None for r in replies),
+    )
+
+
+def majority(sent: list[list[bool]]) -> list[bool]:
+    return [sum(votes) * 2 > len(votes) for votes in zip(*sent, strict=True)]
+
+
+def interval(hits: int, total: int) -> str:
+    """A share with its 95% Wilson interval, because the set is small."""
+    if not total:
+        return "n/a"
+    z, p = 1.96, hits / total
+    centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+    half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total**2)) / (1 + z * z / total)
+    return f"{p:.0%} ({max(0, centre - half):.0%} to {min(1, centre + half):.0%})"
+
+
+def report(results: list[Result], cases: list[dict]) -> str:
+    wanted = [c["should_send"] for c in cases]
+    lines = [
+        f"{len(cases)} calls, {sum(wanted)} of them worth sending. 95% intervals in brackets.",
+        "",
+        "| System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |",
+        "|---|---|---|---|---|---|",
+    ]
+    mistakes = []
+    for result in results:
+        final = majority(result.sent)
+        hits = sum(s and w for s, w in zip(final, wanted, strict=True))
+        stable = sum(len(set(votes)) == 1 for votes in zip(*result.sent, strict=True))
+        lines.append(
+            f"| {result.name} | {interval(hits, sum(final))} | {interval(hits, sum(wanted))} "
+            f"| {f'{stable / len(cases):.0%}' if len(result.sent) > 1 else 'n/a'} "
+            f"| {'none' if result.cost is None else f'${result.cost:.2f}'} "
+            f"| {f'{median(result.seconds):.1f} s' if result.seconds else 'instant'} |"
+        )
+        mistakes += ["", f"**{result.name}** mistakes:", ""]
+        wrong = [(c, s) for c, s, w in zip(cases, final, wanted, strict=True) if s != w]
+        mistakes += [
+            f"- {'sent, but should not be' if s else 'missed'}: {c['title'][:110]} ({c['why']})"
+            for c, s in wrong
+        ] or ["- none"]
+        if result.unusable:
+            mistakes.append(f"- {result.unusable} unusable replies, counted as not sent")
+    return "\n".join(lines + mistakes)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="evals.run")
+    parser.add_argument("--models", nargs="*", default=[scoring.MODEL], choices=sorted(PRICES))
+    parser.add_argument("--runs", type=int, default=3, help="repeats per model")
+    args = parser.parse_args()
+
+    cases = load_cases()
+    results = [run_baseline(cases)]
+    if args.models:
+        client = anthropic.Anthropic()
+        results += [run_model(client, model, cases, args.runs) for model in args.models]
+    print(report(results, cases))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+name: Evaluate the model
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Models to compare, separated by spaces
+        default: claude-sonnet-5 claude-haiku-5-5
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      # Uses public calls and the made-up profile, so the results can be public.
+      - env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODELS: ${{ inputs.models }}
+        run: |
+          set -o pipefail
+          # MODELS is split into words on purpose
+          python -m evals.run --models $MODELS | tee -a "$GITHUB_STEP_SUMMARY"
