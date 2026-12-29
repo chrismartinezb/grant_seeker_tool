@@ -292,7 +292,7 @@ def run(monkeypatch, tmp_path):
     """Run the whole program with fake portals, scoring and Telegram."""
     path, sent = tmp_path / "private", []
 
-    def broken(today, seen, terms):
+    def broken(today, seen):
         raise requests.ConnectionError
 
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(path)])
@@ -300,12 +300,11 @@ def run(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "x")
     monkeypatch.setattr(
         cli, "SOURCES",
-        {"BDNS": broken, "UE": lambda today, seen, terms: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
+        {"BDNS": broken, "UE": lambda today, seen: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
-    monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: ("", False))
     return path, sent, monkeypatch
 
 
@@ -323,7 +322,7 @@ def on(monkeypatch, year, month, day):
 def only(monkeypatch, *calls):
     """Make one healthy source that offers these calls, all of them a good fit."""
     monkeypatch.setattr(
-        cli, "SOURCES", {"UE": lambda today, seen, terms: [c for c in calls if c.id not in seen]}
+        cli, "SOURCES", {"UE": lambda today, seen: [c for c in calls if c.id not in seen]}
     )
     monkeypatch.setattr(scoring, "score_call", lambda *_: Verdict(score=9, reason="encaja"))
 

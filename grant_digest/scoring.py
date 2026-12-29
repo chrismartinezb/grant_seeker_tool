@@ -1,5 +1,7 @@
 """Ask Claude how well a call fits the association."""
 
+import hashlib
+import hmac
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +28,7 @@ district, score 0 if the profile names a different district, and 6 if the profil
 all (say in the reason that the seat must be in that district). If the profile's own district
 matches the call's, judge it by the rules above instead."""
 
-DEFAULT_RULES = f"""Score 7-10: calls that fund communication, awareness, citizen engagement, media or
+RULES = f"""Score 7-10: calls that fund communication, awareness, citizen engagement, media or
 digital content about climate, environment or sustainability, open to associations; or general
 grants for local associations whose stated conditions the profile clearly meets, even with no
 environmental angle.
@@ -38,22 +40,6 @@ technology, defence or health.
 Score 0: calls limited to a country or region the association is not in.
 
 {DISTRICT_RULE}"""
-
-# Used when the team says what it is looking for in the pinned Telegram message.
-CUSTOM_RULES = f"""Score 7-10: calls that fund what the association is looking for, open to associations;
-or general grants for local associations whose stated conditions the profile clearly meets, even
-if unrelated to what it is looking for.
-Score 0-4: large research consortia (such as Horizon Europe) where the association could at most
-join as a minor partner.
-Score 0-2: calls unrelated to what it is looking for, whose stated conditions the profile does not
-meet; individual scholarships and prizes; calls limited to schools.
-Score 0: calls limited to a country or region the association is not in.
-
-{DISTRICT_RULE}
-
-<looking_for>
-{{looking_for}}
-</looking_for>"""
 
 INSTRUCTIONS = """You screen public funding calls for the association described below.
 Judge whether it could realistically apply, not only whether the topic matches.
@@ -83,8 +69,13 @@ LEFTOVER = re.compile(r"""([.!?])\s*["'”’]?\s*(?:[<{}\[\]*`|\\]|[^\W\d_A-Za-
 
 
 def version() -> str:
-    """Everything besides the profile and the search that decides a score."""
-    return "\0".join([MODEL, EFFORT, str(INPUT_VERSION), INSTRUCTIONS, DEFAULT_RULES, CUSTOM_RULES])
+    """Everything besides the profile that decides a score."""
+    return "\0".join([MODEL, EFFORT, str(INPUT_VERSION), INSTRUCTIONS, RULES])
+
+
+def fingerprint(secret: str, profile: str) -> str:
+    """Shows that the profile, model or prompt changed, without revealing the profile."""
+    return hmac.new(secret.encode(), f"{profile}\0{version()}".encode(), hashlib.sha256).hexdigest()
 
 
 class Verdict(BaseModel):
@@ -104,15 +95,13 @@ def ask(
     call: Call,
     today: date,
     model: str = MODEL,
-    looking_for: str = "",
     feedback: str = "",
 ) -> ParsedMessage[Verdict]:
-    rules = CUSTOM_RULES.format(looking_for=looking_for) if looking_for else DEFAULT_RULES
     return budget.parse(
         client,
         model=model,
         max_tokens=4000,
-        system=INSTRUCTIONS.format(rules=rules, profile=profile),
+        system=INSTRUCTIONS.format(rules=RULES, profile=profile),
         messages=[
             {
                 "role": "user",
@@ -134,12 +123,11 @@ def score_call(
     profile: str,
     call: Call,
     today: date,
-    looking_for: str = "",
     feedback: str = "",
 ) -> Verdict | None:
     """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
     try:
-        response = ask(client, budget, profile, call, today, looking_for=looking_for, feedback=feedback)
+        response = ask(client, budget, profile, call, today, feedback=feedback)
     except ValidationError:
         return None
     return response.parsed_output if response.stop_reason == "end_turn" else None
@@ -157,7 +145,6 @@ def score_all(
     profile: str,
     calls: list[Call],
     today: date,
-    looking_for: str = "",
     max_workers: int = MAX_WORKERS,
     feedback: str = "",
 ) -> tuple[list[Outcome], BaseException | None]:
@@ -186,7 +173,7 @@ def score_all(
                 # real attempt, even if another call concurrently just gave up. Skipping it
                 # instead would make which calls get scored depend on thread-scheduling luck.
                 try:
-                    verdict = score_call(client, budget, profile, call, today, looking_for, feedback)
+                    verdict = score_call(client, budget, profile, call, today, feedback)
                     outcomes[index] = Outcome(verdict, "scored" if verdict else "unusable")
                     return
                 except LimitReached as error:

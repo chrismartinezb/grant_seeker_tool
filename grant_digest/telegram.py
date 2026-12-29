@@ -98,25 +98,3 @@ def send(token: str, chat_id: str, messages: list[str]) -> None:
                 "link_preview_options": {"is_disabled": True},
             },
         )
-
-
-def pinned_message(token: str, chat_id: str) -> tuple[str, bool]:
-    """The text pinned in the chat, and whether its author may change the settings.
-
-    In a private chat that is the person the bot talks to. In a group it is an admin,
-    because by default any member of a group can pin messages.
-    """
-    chat = _request(token, "getChat", {"chat_id": chat_id})["result"]
-    message = chat.get("pinned_message") or {}
-    text = message.get("text") or ""
-    if not text:
-        return "", False
-    if (message.get("sender_chat") or {}).get("id") == chat["id"]:
-        return text, True  # an admin posting anonymously, as the group itself
-    author = (message.get("from") or {}).get("id")
-    if author is None or message.get("sender_chat"):
-        return text, False
-    if chat["type"] == "private":
-        return text, author == chat["id"]
-    admins = _request(token, "getChatAdministrators", {"chat_id": chat_id})["result"]
-    return text, author in {admin["user"]["id"] for admin in admins}
