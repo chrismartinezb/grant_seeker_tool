@@ -98,13 +98,16 @@ The evaluation uses the same prompt and score threshold as the digest. It report
 | Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
 | Claude Sonnet 5 (used by the digest) | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
 | Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
+| Claude Opus 5.6 | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
+| Claude Fable 5.2 | 100% (57% to 100%) | 83% (44% to 97%) | 100% | $2.05 | 2.6 s |
 
 Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
 worth sending, one call moves recall by 17 points, so this does not show which model is better.
 
-Both models beat the keyword baseline on precision, but neither finds enough: Sonnet misses three
-of the six calls and Haiku two. Both miss a public science communication call and the LIFE call on
-nature governance. Sonnet also misses the LIFE call on climate governance.
+All four models beat the keyword baseline on precision. Of the six calls worth sending, Sonnet
+finds three, Haiku and Opus four, and Fable five. All four miss the LIFE call on nature
+governance, so its label deserves a second look. Fable costs almost six times as much as Sonnet.
+Opus and Fable are only compared here; the digest doesn't use them.
 
 ### An AI judge for the written reasons
 
@@ -124,12 +127,14 @@ Cohen's kappa, which discounts agreement by luck.
 |---|---|---|
 | Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
 | Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Opus 5.6 (also the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
+| Claude Fable 5.2 | 73% (58% to 84%) | 100% (92% to 100%) |
 
-The judge got all 16 known answers right on both questions. **About one reason in three states
-something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
+The judge got all 16 known answers right on both questions. **Between a quarter and a third of
+reasons state something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
 its own residents, or that a large programme only allows a small association as a minor partner.
 These are often reasonable guesses, but read the official text before relying on a reason. No person
-has checked the judge's grades yet.
+has checked the judge's grades yet. Opus grades its own reasons here, which may favour it.
 
 ```bash
 python -m evals.run --models claude-sonnet-5 claude-haiku-5-5 --judge --sheet reasons.csv
