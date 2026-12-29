@@ -41,14 +41,30 @@ The evaluation uses the same prompt and score threshold as the weekly digest. It
 Brackets show 95% intervals, which are wide because the set is small. Model results will be added
 after the first real run.
 
+### An AI judge for the written reasons
+
+Labels show whether the right calls were sent, but not whether the one-sentence reason can be
+trusted. A second, stronger model (Claude Opus 5.6) grades each reason on two yes/no questions:
+
+- **Grounded:** is every claim supported by the call or the profile? This catches made-up
+  amounts and requirements.
+- **Useful:** does it name what actually decides the fit, or could it be pasted under any call?
+
+A judge can be wrong too, so it is tested in two ways. It first grades 16 reasons in
+`evals/judge_checks.jsonl` whose right answers are known, half of them written to fail. Then a
+person can grade the same reasons in a spreadsheet, and the tool reports the agreement and
+Cohen's kappa, which discounts agreement by luck.
+
 ```bash
-python -m evals.run --models claude-sonnet-5 claude-haiku-5-5
+python -m evals.run --models claude-sonnet-5 claude-haiku-5-5 --judge --sheet reasons.csv
+# hide the last two columns, fill in the two "your_" columns, then:
+python -m evals.judge reasons.csv
 ```
 
 It also runs from the Actions tab as **Evaluate the model**.
 
 **How the labels were made:** Claude drafted them from each call's title and summary data, without
-seeing any scores, and they are awaiting human review. Until then, treat results as provisional: a
+seeing any scores, and wrote the 16 judge tests. Both are awaiting human review. Until then, treat results as provisional: a
 Claude model may agree with labels drafted by Claude more than a person would.
 
 ## Keeping private data private

@@ -3,10 +3,13 @@
     python -m evals.run --models claude-sonnet-5 claude-haiku-5-5
     python -m evals.run --models            # keyword baseline only, no API key needed
 
+Add --judge to have a second model grade the written reasons.
+
 Everything here is public or made up, so the output may appear in public logs.
 """
 
 import argparse
+import csv
 import json
 import math
 import re
@@ -20,6 +23,7 @@ from statistics import median
 import anthropic
 from pydantic import ValidationError
 
+from evals import judge
 from grant_digest import scoring
 from grant_digest.models import Call
 
@@ -48,6 +52,7 @@ class Result:
     cost: float | None = None  # USD per 100 calls
     seconds: list[float] = field(default_factory=list)
     unusable: int = 0
+    reasons: dict[str, str] = field(default_factory=dict)  # by call id, first run only
 
 
 def load_cases() -> list[dict]:
@@ -67,23 +72,24 @@ def run_model(client: anthropic.Anthropic, model: str, cases: list[dict], runs: 
     profile = PROFILE.read_text(encoding="utf-8")
     price_in, price_out = PRICES[model]
 
-    def judge(case: dict) -> tuple[bool | None, float, float]:
+    def decide(case: dict) -> tuple[bool | None, float, float, str]:
         started = time.perf_counter()
         try:
             reply = scoring.ask(
                 client, profile, to_call(case), date.fromisoformat(case["today"]), model
             )
         except ValidationError:
-            return None, 0.0, time.perf_counter() - started
+            return None, 0.0, time.perf_counter() - started, ""
         took = time.perf_counter() - started
         usage = reply.usage
         cost = (usage.input_tokens * price_in + usage.output_tokens * price_out) / 1e6
         if reply.stop_reason != "end_turn" or reply.parsed_output is None:
-            return None, cost, took
-        return reply.parsed_output.score >= scoring.MIN_SCORE, cost, took
+            return None, cost, took, ""
+        verdict = reply.parsed_output
+        return verdict.score >= scoring.MIN_SCORE, cost, took, verdict.reason
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        replies = list(pool.map(judge, cases * runs))
+        replies = list(pool.map(decide, cases * runs))
     size = len(cases)
     return Result(
         name=model,
@@ -92,6 +98,7 @@ def run_model(client: anthropic.Anthropic, model: str, cases: list[dict], runs: 
         cost=100 * sum(r[1] for r in replies) / len(replies),
         seconds=[r[2] for r in replies],
         unusable=sum(r[0] is None for r in replies),
+        reasons={c["id"]: r[3] for c, r in zip(cases, replies, strict=False) if r[3]},
     )
 
 
@@ -139,11 +146,40 @@ def report(results: list[Result], cases: list[dict]) -> str:
     return "\n".join(lines + mistakes)
 
 
+def save_for_people(path: Path, graded: dict[str, list[judge.Graded]], cases: list[dict]) -> None:
+    """A sheet for a person to grade. Hide the last two columns, the judge's grades, first."""
+    by_id = {c["id"]: c for c in cases}
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=judge.SHEET_COLUMNS)
+        writer.writeheader()
+        for model, items in graded.items():
+            for item in items:
+                if item.grade is None:
+                    continue
+                case = by_id[item.id]
+                writer.writerow(
+                    {
+                        "model": model,
+                        "title": case["title"],
+                        "details": case["details"],
+                        "reason": item.reason,
+                        "your_grounded (yes/no)": "",
+                        "your_useful (yes/no)": "",
+                        "judge_grounded": "yes" if item.grade.grounded else "no",
+                        "judge_useful": "yes" if item.grade.useful else "no",
+                    }
+                )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evals.run")
     parser.add_argument("--models", nargs="*", default=[scoring.MODEL], choices=sorted(PRICES))
     parser.add_argument("--runs", type=int, default=3, help="repeats per model")
+    parser.add_argument("--judge", action="store_true", help="grade the written reasons too")
+    parser.add_argument("--sheet", type=Path, help="with --judge, save a CSV for a person to grade")
     args = parser.parse_args()
+    if args.judge and not args.models:
+        parser.error("--judge needs at least one model")
 
     cases = load_cases()
     results = [run_baseline(cases)]
@@ -151,6 +187,20 @@ def main() -> None:
         client = anthropic.Anthropic()
         results += [run_model(client, model, cases, args.runs) for model in args.models]
     print(report(results, cases))
+
+    if args.judge:
+        profile = PROFILE.read_text(encoding="utf-8")
+        by_id = {c["id"]: (to_call(c), c["today"]) for c in cases}
+        checks = judge.load_checks()
+        check_grades = judge.grade_all(client, profile, [(c["id"], c["reason"]) for c in checks], by_id)
+        graded = {
+            r.name: judge.grade_all(client, profile, list(r.reasons.items()), by_id)
+            for r in results
+            if r.reasons
+        }
+        print("\n" + judge.report(checks, check_grades, graded, interval))
+        if args.sheet:
+            save_for_people(args.sheet, graded, cases)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from evals import run
+from evals import judge, run
 
 
 def test_labelled_calls_are_complete_and_unique():
@@ -24,3 +24,45 @@ def test_report_counts_misses_and_false_alarms():
     text = run.report([run.Result("m", [[True, False, True]])], cases)
     assert "| m | 50%" in text
     assert "missed: B" in text and "sent, but should not be: C" in text
+
+
+def graded(call_id, grounded, useful):
+    grade = judge.Grade(explanation="because", grounded=grounded, useful=useful)
+    return judge.Graded(call_id, "motivo", grade)
+
+
+def test_judge_checks_use_real_calls_and_cover_both_failures():
+    checks = judge.load_checks()
+    assert {c["id"] for c in checks} <= {c["id"] for c in run.load_cases()}
+    for name in ("grounded", "useful"):
+        assert {c[name] for c in checks} == {True, False}
+
+
+def test_judge_report_scores_the_judge_and_lists_failures():
+    checks = [{"grounded": True, "useful": True}, {"grounded": False, "useful": True}]
+    answers = [graded("a", True, True), judge.Graded("b", "x", None)]
+    items = [graded("a", True, True), graded("b", False, True), judge.Graded("c", "x", None)]
+    text = judge.report(checks, answers, {"m": items}, run.interval)
+    assert "grounded: 1 of 2" in text  # no reply counts against the judge
+    assert "| m | 50%" in text and text.count("- m, ") == 1
+    assert "| 1 |" in text
+
+
+def test_agreement_discounts_luck():
+    assert judge.agreement([(True, True), (False, False)]) == (1.0, 1.0)
+    assert judge.agreement([(True, True), (True, True)]) == (1.0, None)
+    same, kappa = judge.agreement([(True, True), (True, False), (False, True), (False, False)])
+    assert (same, kappa) == (0.5, 0.0)
+
+
+def test_sheet_round_trip(tmp_path):
+    path = tmp_path / "sheet.csv"
+    cases = run.load_cases()
+    run.save_for_people(path, {"m": [graded(cases[0]["id"], True, False)]}, cases)
+    assert "no graded rows" in judge.compare_with_person(path)
+    header, row = path.read_text(encoding="utf-8").rsplit(",,,yes,no", 1)[0], ",yes,yes,yes,no\n"
+    path.write_text(header + row, encoding="utf-8")
+    assert judge.compare_with_person(path).splitlines() == [
+        "grounded: 1 rows, 100% agreement, kappa n/a (every grade is the same)",
+        "useful: 1 rows, 0% agreement, kappa 0.00",
+    ]

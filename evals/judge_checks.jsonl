@@ -1,0 +1,16 @@
+{"id": "bdns:928403", "reason": "Financia educación ambiental y trabajo contra la desinformación climática, justo lo que hace la asociación, y admite entidades sin actividad económica.", "grounded": true, "useful": true}
+{"id": "bdns:928403", "reason": "Financia educación ambiental, y exige una antigüedad mínima de tres años que la asociación no cumple.", "grounded": false, "useful": true}
+{"id": "bdns:915515", "reason": "Apoya la cultura científica y admite entidades sin ánimo de lucro, así que encajan los talleres y vídeos divulgativos sobre clima.", "grounded": true, "useful": true}
+{"id": "bdns:915515", "reason": "Cubre el 100 % de los gastos de proyectos de cultura científica, por lo que la asociación no tendría que cofinanciar.", "grounded": false, "useful": true}
+{"id": "bdns:904719", "reason": "Es para entidades sin ánimo de lucro con proyectos ambientales, como las campañas y talleres de la asociación.", "grounded": true, "useful": true}
+{"id": "bdns:904719", "reason": "Es una convocatoria interesante que podría encajar con la asociación.", "grounded": true, "useful": false}
+{"id": "eu:LIFE-2026-SAP-CLIMA-GOV", "reason": "Línea LIFE de gobernanza e información climática, afín a sus campañas, aunque el tamaño y la cofinanciación pueden ser difíciles para una entidad con 20.000 EUR al año.", "grounded": true, "useful": true}
+{"id": "eu:LIFE-2026-SAP-CLIMA-GOV", "reason": "Hay que valorar si conviene presentarse.", "grounded": true, "useful": false}
+{"id": "eu:HORIZON-CL5-2026-07-D1-04", "reason": "Trata la desinformación y la comunicación climática; al ser una acción de investigación, encajaría como socia de comunicación en un consorcio.", "grounded": true, "useful": true}
+{"id": "eu:HORIZON-CL5-2026-07-D1-04", "reason": "Trata la comunicación climática y reserva un 30 % del presupuesto para asociaciones pequeñas.", "grounded": false, "useful": true}
+{"id": "bdns:931297", "reason": "La convoca el Ayuntamiento de Pinto y la asociación está registrada en Madrid, así que probablemente no pueda optar.", "grounded": true, "useful": true}
+{"id": "bdns:931297", "reason": "No parece la mejor opción para la asociación en este momento.", "grounded": true, "useful": false}
+{"id": "bdns:921531", "reason": "Paga la dotación de refugios climáticos, es decir, equipamiento, y no campañas ni contenidos.", "grounded": true, "useful": true}
+{"id": "bdns:921531", "reason": "Financia campañas de comunicación en redes sociales sobre refugios climáticos, con un máximo de 50.000 EUR por entidad.", "grounded": false, "useful": true}
+{"id": "bdns:897906", "reason": "Está dirigida a municipios, no a asociaciones.", "grounded": true, "useful": true}
+{"id": "bdns:897906", "reason": "Puntuación baja por falta de encaje general.", "grounded": true, "useful": false}
