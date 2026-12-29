@@ -1,14 +1,199 @@
 # Grant Seeker
 
-Every week this tool looks for new grants and subsidies in Spain and the EU and uses Claude to
-judge which ones suit a small climate communication association. Once a month it sends the best to
-a Telegram chat, in Spanish: why each one fits, what to watch out for, how to apply, which documents
-it asks for and what to do next, with the official link. The bot only sends: it reads nothing from
-the chat.
+[![Tests](https://github.com/chrismartinezb/grant_seeker_tool/actions/workflows/tests.yml/badge.svg)](https://github.com/chrismartinezb/grant_seeker_tool/actions/workflows/tests.yml)
+![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+**An LLM pipeline that finds public and private funding for a small climate communication
+association, and explains each match in terms a volunteer can act on.**
+
+Every week it reads Spain's and the EU's official grant portals, drops what can't apply with plain
+rules, and asks Claude to score the rest against the association's profile. Once a month the best
+arrive in a Telegram chat, in Spanish: why each one fits, what to watch out for, how to apply, which
+documents it asks for and what to do next, with the official link.
 
 People make every decision. The tool only finds and explains calls.
 
-## How it works
+## Highlights
+
+- **Grounded output.** Every stated condition, amount, date, step and document needs a quote, and
+  code checks that the quote and its figures are in the official text. Unproven facts are dropped.
+- **Measured, not assumed.** A labelled set of real calls compares four Claude models with a keyword
+  baseline on precision, recall, consistency, cost and speed. An LLM judge, itself tested against
+  known answers, grades the written reasons.
+- **Cost-bounded.** Each model call reserves its worst-case price before it runs, so the limit per
+  run holds even with calls in parallel.
+- **Private by design.** The code is public; the profile, history and results are not.
+- **Small on purpose.** No server, database, vector store or agent framework: a scheduled GitHub
+  Actions job, a CSV history and a few Python modules.
+
+**Stack:** Python 3.13 · Claude API with structured outputs (Pydantic) · GitHub Actions · Telegram
+Bot API · Google Sheets API · pypdf · pytest
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph sources["Sources"]
+        bdns["BDNS<br/>Spain's subsidies database"]
+        eu["EU Funding and Tenders Portal<br/>EU calls and pass-through grants"]
+        private["Private funders<br/>hand-checked list"]
+    end
+
+    filter["Rule filters<br/>closed, not eligible, individuals"]
+    score["Score 0 to 10<br/>Claude, in parallel"]
+    history[("History<br/>history.csv")]
+    due{"Due now?"}
+    read["Read official text<br/>PDFs and portal pages"]
+    explain["Explain<br/>Claude"]
+    check["Quote check<br/>plain code"]
+    telegram["Telegram digest"]
+    sheet["Google Sheet<br/>team feedback, optional"]
+
+    bdns --> filter
+    eu --> filter
+    filter --> score
+    score --> history
+    private --> history
+    history --> due
+    due -- yes --> read
+    read --> explain
+    explain --> check
+    check --> telegram
+    history -- near misses and matches --> sheet
+    sheet -- examples for new calls --> score
+```
+
+The model is used where judgement is needed (scoring and explaining). Filtering, scheduling,
+remembering, checking quotes and limiting spend are ordinary, tested code.
+
+### Deployment
+
+```mermaid
+flowchart LR
+    subgraph public["Public repository"]
+        code["Code, tests, evaluation"]
+    end
+    subgraph private["Private repository"]
+        job["Weekly GitHub Actions job"]
+        data[("History and saved details")]
+        secrets["Encrypted secrets<br/>keys and profile"]
+    end
+
+    code -- checked out at run time --> job
+    secrets --> job
+    job <--> data
+    job --> claude["Claude API"]
+    job --> chat["Telegram"]
+    job <-- short-lived token, no stored key --> sheets["Google Sheets"]
+```
+
+## Design decisions
+
+| Decision | Why | Trade-off |
+|---|---|---|
+| Rules before the model | Closed or ineligible calls cost nothing and can't be misjudged | A title rule must be conservative, or it loses real grants |
+| Check weekly, send monthly | Some calls open and close within a month | Needs a rule for what can't wait |
+| Re-score only when the profile, model, prompt or inputs change | A keyed fingerprint avoids paying twice without storing the profile | A deadline extended later is not noticed |
+| Quotes verified by code | An invented requirement is the costliest mistake | Proves the quote exists, not that it was understood |
+| Feedback as examples, not training | A few answers can't train a model, and this needs no infrastructure | Its effect on scores is not measured yet |
+| Scheduled job, CSV history | Nothing to host or maintain | Not built for many users |
+
+## Code map
+
+| Module in `grant_digest/` | Responsibility |
+|---|---|
+| `__main__.py` | Runs one check from collection to sending |
+| `bdns.py`, `eu.py` | Portal clients, with retries and paging |
+| `prefilter.py` | Title rules that drop calls before scoring |
+| `scoring.py` | Prompt, concurrent scoring and fingerprint |
+| `official.py` | Reads the full official text of a call |
+| `guide.py` | Writes the details and verifies the quotes |
+| `usage.py` | Prices and the spending limit |
+| `state.py`, `timing.py` | History, and what is due when |
+| `feedback.py` | The optional Google Sheet |
+| `private_funders.py` | The hand-checked funder list |
+| `telegram.py` | Builds and sends the messages |
+
+`evals/` holds the labelled calls and the judge, and `tests/` runs in CI on every pull request.
+
+## Evaluation: does the model choose well?
+
+`evals/calls.jsonl` holds 44 real calls from both portals, each labelled as worth sending or not
+to the made-up association in `profile.example.md`. Six are worth sending. Many of the others are
+lookalikes chosen to be hard: environmental grants for another town, for schools, for irrigation
+works, for a different city district, or large research consortia the association could only join
+as a minor partner.
+
+The evaluation uses the same prompt and score threshold as the digest. It reports:
+
+- **Precision:** of the calls sent, how many were worth sending.
+- **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
+  extra message, so this matters most.
+- **Consistency:** how often three repeated runs give the same answer.
+- **Cost and speed** for each model.
+
+| System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |
+|---|---|---|---|---|---|
+| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
+| Claude Sonnet 5 | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
+| Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
+| Claude Opus 5.6 (used by the digest) | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
+| Claude Fable 5.2 | 100% (57% to 100%) | 83% (44% to 97%) | 100% | $2.05 | 2.6 s |
+
+Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
+worth sending, one call moves recall by 17 points, so this does not show which model is better.
+
+All four models beat the keyword baseline on precision. Of the six calls worth sending, Sonnet
+finds three, Haiku and Opus four, and Fable five. All four miss the LIFE call on nature
+governance, so its label deserves a second look. Fable costs almost six times as much as Sonnet.
+The digest uses Opus: it found a public science communication call that Sonnet missed, and the
+one call Fable found beyond it is a large LIFE project, hard for a small association to apply to.
+
+### An AI judge for the written reasons
+
+Labels show whether the right calls were sent, but not whether the one-sentence reason can be
+trusted. A second pass by Claude Opus 5.6 grades each reason on two yes/no questions:
+
+- **Grounded:** is every claim supported by the call or the profile? This catches made-up
+  amounts and requirements.
+- **Useful:** does it name what actually decides the fit, or could it be pasted under any call?
+
+A judge can be wrong too, so it is tested in two ways. It first grades 16 reasons in
+`evals/judge_checks.jsonl` whose right answers are known, half of them written to fail. Then a
+person can grade the same reasons in a spreadsheet, and the tool reports the agreement and
+Cohen's kappa, which discounts agreement by luck.
+
+| Model | Grounded | Useful |
+|---|---|---|
+| Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
+| Claude Opus 5.6 (used by the digest, and the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
+| Claude Fable 5.2 | 73% (58% to 84%) | 100% (92% to 100%) |
+
+The judge got all 16 known answers right on both questions. **Between a quarter and a third of
+reasons state something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
+its own residents, or that a large programme only allows a small association as a minor partner.
+These are often reasonable guesses, but read the official text before relying on a reason. No person
+has checked the judge's grades yet. Opus grades its own reasons here, which may favour it.
+
+```bash
+python -m evals.run --models claude-opus-5-6 claude-sonnet-5 --judge --sheet reasons.csv
+# hide the last two columns, fill in the two "your_" columns, then:
+python -m evals.judge reasons.csv
+```
+
+It also runs from the Actions tab as **Evaluate the model**.
+
+**Measured before the latest change:** these results come from before Claude was sent the official
+EU descriptions, told to use only the supplied text and set to medium effort for every model. The
+EU calls in the evaluation set have no description yet, so it can't show whether that helps.
+
+**How the labels were made:** Claude drafted them from each call's title and summary data, without
+seeing any scores, and wrote the 16 judge tests. Both are awaiting human review. Until then, treat results as provisional: a
+Claude model may agree with labels drafted by Claude more than a person would.
+
+## The pipeline in detail
 
 1. **Collect** from three official public searches: Spain's national subsidies database
    ([BDNS](https://www.infosubvenciones.es)), the EU's own calls, and the small grants that
@@ -108,82 +293,6 @@ didn't confirm it is currently open, it says "Comprueba las fechas" (check the d
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
 180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
 tracking what has been shown.
-
-## Does the model choose well?
-
-`evals/calls.jsonl` holds 44 real calls from both portals, each labelled as worth sending or not
-to the made-up association in `profile.example.md`. Six are worth sending. Many of the others are
-lookalikes chosen to be hard: environmental grants for another town, for schools, for irrigation
-works, for a different city district, or large research consortia the association could only join
-as a minor partner.
-
-The evaluation uses the same prompt and score threshold as the digest. It reports:
-
-- **Precision:** of the calls sent, how many were worth sending.
-- **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
-  extra message, so this matters most.
-- **Consistency:** how often three repeated runs give the same answer.
-- **Cost and speed** for each model.
-
-| System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |
-|---|---|---|---|---|---|
-| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
-| Claude Sonnet 5 | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
-| Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
-| Claude Opus 5.6 (used by the digest) | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
-| Claude Fable 5.2 | 100% (57% to 100%) | 83% (44% to 97%) | 100% | $2.05 | 2.6 s |
-
-Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
-worth sending, one call moves recall by 17 points, so this does not show which model is better.
-
-All four models beat the keyword baseline on precision. Of the six calls worth sending, Sonnet
-finds three, Haiku and Opus four, and Fable five. All four miss the LIFE call on nature
-governance, so its label deserves a second look. Fable costs almost six times as much as Sonnet.
-The digest uses Opus: it found a public science communication call that Sonnet missed, and the
-one call Fable found beyond it is a large LIFE project, hard for a small association to apply to.
-
-### An AI judge for the written reasons
-
-Labels show whether the right calls were sent, but not whether the one-sentence reason can be
-trusted. A second pass by Claude Opus 5.6 grades each reason on two yes/no questions:
-
-- **Grounded:** is every claim supported by the call or the profile? This catches made-up
-  amounts and requirements.
-- **Useful:** does it name what actually decides the fit, or could it be pasted under any call?
-
-A judge can be wrong too, so it is tested in two ways. It first grades 16 reasons in
-`evals/judge_checks.jsonl` whose right answers are known, half of them written to fail. Then a
-person can grade the same reasons in a spreadsheet, and the tool reports the agreement and
-Cohen's kappa, which discounts agreement by luck.
-
-| Model | Grounded | Useful |
-|---|---|---|
-| Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
-| Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
-| Claude Opus 5.6 (used by the digest, and the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
-| Claude Fable 5.2 | 73% (58% to 84%) | 100% (92% to 100%) |
-
-The judge got all 16 known answers right on both questions. **Between a quarter and a third of
-reasons state something the call doesn't say**, usually as a firm requirement: that a town's grant is only for
-its own residents, or that a large programme only allows a small association as a minor partner.
-These are often reasonable guesses, but read the official text before relying on a reason. No person
-has checked the judge's grades yet. Opus grades its own reasons here, which may favour it.
-
-```bash
-python -m evals.run --models claude-opus-5-6 claude-sonnet-5 --judge --sheet reasons.csv
-# hide the last two columns, fill in the two "your_" columns, then:
-python -m evals.judge reasons.csv
-```
-
-It also runs from the Actions tab as **Evaluate the model**.
-
-**Measured before the latest change:** these results come from before Claude was sent the official
-EU descriptions, told to use only the supplied text and set to medium effort for every model. The
-EU calls in the evaluation set have no description yet, so it can't show whether that helps.
-
-**How the labels were made:** Claude drafted them from each call's title and summary data, without
-seeing any scores, and wrote the 16 judge tests. Both are awaiting human review. Until then, treat results as provisional: a
-Claude model may agree with labels drafted by Claude more than a person would.
 
 ## Keeping private data private
 
