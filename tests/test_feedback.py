@@ -263,6 +263,7 @@ def test_the_digest_goes_out_when_the_sheet_is_broken(run, google, tmp_path):
 
 
 def test_a_dry_run_does_not_write_to_the_sheet(run, google, monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # dry runs are refused there
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--dry-run", "--data", str(tmp_path)])
     cli.main()
     assert not google.rows
