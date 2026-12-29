@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from grant_digest import eu, scoring, settings
+from grant_digest import eu, scoring
 from grant_digest.models import Call
 from grant_digest.usage import Budget
 from tests.test_digest import run  # noqa: F401
@@ -43,10 +43,10 @@ def test_a_long_description_is_cut_at_a_word_and_says_so():
     [("MODEL", "other"), ("EFFORT", "high"), ("INPUT_VERSION", 99), ("INSTRUCTIONS", "other")],
 )
 def test_a_change_in_how_calls_are_scored_changes_the_fingerprint(monkeypatch, name, value):
-    before = settings.fingerprint("key", "profile", settings.Settings())
-    assert before == settings.fingerprint("key", "profile", settings.Settings())
+    before = scoring.fingerprint("key", "profile")
+    assert before == scoring.fingerprint("key", "profile")
     monkeypatch.setattr(scoring, name, value)
-    assert before != settings.fingerprint("key", "profile", settings.Settings())
+    assert before != scoring.fingerprint("key", "profile")
 
 
 def test_effort_is_sent_with_every_request():

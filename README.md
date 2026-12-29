@@ -3,7 +3,8 @@
 Every week this tool looks for new grants and subsidies in Spain and the EU and uses Claude to
 judge which ones suit a small climate communication association. Once a month it sends the best to
 a Telegram chat, in Spanish: why each one fits, what to watch out for, how to apply, which documents
-it asks for and what to do next, with the official link.
+it asks for and what to do next, with the official link. The bot only sends: it reads nothing from
+the chat.
 
 People make every decision. The tool only finds and explains calls.
 
@@ -14,8 +15,8 @@ People make every decision. The tool only finds and explains calls.
    EU-funded projects pass on themselves (the "type 8" search in
    [the EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/)).
    Every open EU call is read; BDNS is searched by topic words.
-   A handful of Madrid associations-and-volunteering searches run on BDNS every time, even when
-   the search has been changed from Telegram. Horizon Europe calls are dropped before scoring,
+   A handful of Madrid associations-and-volunteering searches run on BDNS too
+   (`bdns.FIXED_SEARCHES`). Horizon Europe calls are dropped before scoring,
    since the association could only ever join one as a minor partner (`eu.DROP_HORIZON`).
 2. **Filter** with plain rules: closed calls, direct awards, calls that exclude legal entities
    and calls whose title shows they are scholarships or internships are dropped before any AI is
@@ -25,9 +26,10 @@ People make every decision. The tool only finds and explains calls.
    for local associations can score well even with no environmental angle; a grant limited to one
    city district scores 0 if the profile names a different district (6, with that reason, if the
    profile names none); a large research consortium is capped at 4; a call limited to a country
-   the association isn't in scores 0.
+   the association isn't in scores 0. If the team has left comments in the optional feedback sheet,
+   Claude sees some of them as examples (see below).
 4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
-   not scored again unless the search, the profile, the model or the prompt changes.
+   not scored again unless the profile, the model, the prompt or what each portal supplies changes.
 5. **Explain** the calls about to be sent, and only those (see below).
 6. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
    funders that aren't searched for (see below).
@@ -61,38 +63,24 @@ Try it on one call, without sending anything: `python -m grant_digest.guide bdns
 Some calls open and close within a month. In a year of matching BDNS calls (December 2025 to
 December 2026, the 56 with an end date), checking every 30 days would have missed about 14%,
 and every 7 days under 1%. So the first run of each month sends the digest, and the other weekly
-runs stay silent unless a good call closes before the next digest or within a week after it, the
-search changed, or something failed. Deadlines published only as text are sent straight away.
+runs stay silent unless a good call closes before the next digest or within three weeks after it, the
+profile or the scoring changed, or something failed. Deadlines published only as text are sent straight away.
 
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
 call to it is a classification task.
 
-## Change the search from Telegram
+## Change what it looks for
 
-Pin a message like this in the bot's chat. Both headings are optional, and the next run uses it.
-
-```
-Quiénes somos: asociación de comunicación climática en Madrid, creada en 2026
-Qué buscamos: ayudas para podcasts, educación ambiental y juventud
-```
-
-- **Quiénes somos** is added to the saved profile and wins where they differ.
-- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for BDNS in one
-  small call, and the digest shows them so the team can check. EU calls are all read anyway, and
-  the scoring takes the topics into account.
-- With nothing pinned, the search can come from the saved profile, if it ends with these sections:
-  `Qué buscamos:` (the topics), `Palabras de búsqueda:` (one BDNS search per line, so Claude doesn't
-  have to choose them) and `Tipos de solicitante:` (`asociación`, `empresa`, `persona`; only
-  associations if left out).
-- The profile can also hold the team's own rules, such as what share of the costs a grant must pay.
-  They win over the built-in scoring guide.
-- When either changes, open calls are checked again. Calls already sent are not sent again.
-- To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
-  Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
-  With no such message pinned, the built-in topics are used.
-- It applies at the next run because there is no server listening. The regions searched, national
-  and Madrid, are still set in `bdns.py`. The fixed associations-and-volunteering searches
-  (`bdns.FIXED_SEARCHES`) run no matter what is pinned.
+- **The association:** edit the `ORG_PROFILE` secret. At the next run open calls are scored again,
+  and calls already sent are not sent again.
+- **Topics and rules:** the profile can say what the association is looking for and give rules of its
+  own, such as what share of the costs a grant must pay. They win over the built-in scoring guide.
+- **BDNS search words:** end the profile with `Palabras de búsqueda:` and one search per line, or
+  leave it out to use `KEYWORDS` in `grant_digest/bdns.py`. `FIXED_SEARCHES` and the regions, national
+  and Madrid, are set there too. EU calls are all read, so they need no search words.
+- **Who applies:** a line such as `Tipos de solicitante: asociación, empresa, persona` after the
+  description also keeps BDNS calls for small companies and individuals. Without it, only
+  associations.
 
 ## Watch for the next edition
 
@@ -128,7 +116,7 @@ Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+
 partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
 scraping, and the digest shows them without a score: Claude only explains how each one suits the
 association, from the facts in that list. Each one is shown once a year, in its own section of the monthly
-digest, and not again for about a year, even if the search changes meanwhile. If the official page
+digest, and not again for about a year, even if the profile changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
 180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
@@ -216,10 +204,10 @@ This repository is public, so its code, history, workflow logs and artifacts are
 
 - Keys, the chat id and the real profile are GitHub encrypted secrets. `.env` is ignored by git.
 - Logs show counts only, never titles, scores or reasons.
-- The pinned message is never logged or stored. It is sent to Claude, like the profile.
+- The profile is sent to Claude. The team's comments, if used, are too.
 - The digest and its history run in a separate private repository. The workflow refuses to run in
-  a public one. The history doesn't contain the profile or the pinned message, only a keyed
-  fingerprint that shows when they changed.
+  a public one. The history doesn't contain the profile, only a keyed
+  fingerprint that shows when the profile or the scoring changed.
 - The feedback sheet is reached with a Google service account that can open only what is shared with it. GitHub
   signs in without a stored key, and access expires after an hour. The answers, without names, are
   copied next to the history.
@@ -230,9 +218,8 @@ This repository is public, so its code, history, workflow logs and artifacts are
 ## Keeping costs under control
 
 - **Who can spend:** only the weekly schedule and people with write access to the private repository
-  can start a digest. People with write access here can start the evaluation, if its key is set. During a run the bot reads one thing, the pinned message, and
-  only follows it if a group admin (or the person in a private chat) wrote it. Pinning never starts
-  a run. A fork doesn't get the secrets.
+  can start a digest. People with write access here can start the evaluation, if its key is set.
+  Nothing written in the chat changes or starts anything. A fork doesn't get the secrets.
 - **Limit per run:** a digest stops before it could spend more than $2.50. Change that with a
   repository variable named `MAX_USD_PER_RUN`. Calls it didn't reach are scored next time, and the
   message says how many are left. The evaluation has its own limit, `--max-usd`, of $4.00.

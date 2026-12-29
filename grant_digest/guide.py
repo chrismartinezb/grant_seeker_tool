@@ -140,11 +140,8 @@ def write(
     call: Call,
     official: Official,
     today: date,
-    looking_for: str = "",
 ) -> Guide | None:
     """One paid call. None if the reply can't be used."""
-    if looking_for:
-        profile = f"{profile}\n\nWhat it is looking for now:\n{looking_for}"
     # Without the closing tag, the text can't end the block it is in.
     text = official.text.replace("</official_text", "")
     try:
@@ -192,7 +189,6 @@ class Guides:
         calls: list[Call],
         today: date,
         settings: str,
-        looking_for: str = "",
     ) -> int:
         """Write the details these calls lack, in order, and return how many are still missing.
 
@@ -205,7 +201,7 @@ class Guides:
                 continue
             try:
                 official = reader.read(call.id)
-                guide = write(client, budget, profile, call, official, today, looking_for)
+                guide = write(client, budget, profile, call, official, today)
             except LimitReached:  # a shorter text may still fit
                 guide = None
             except (requests.RequestException, anthropic.APIError, ValueError, KeyError) as error:
