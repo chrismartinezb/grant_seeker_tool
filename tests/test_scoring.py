@@ -1,0 +1,69 @@
+import anthropic
+import pytest
+
+from grant_digest import scoring
+from grant_digest.usage import Budget, LimitReached
+from tests.test_digest import TODAY, call  # noqa: F401
+
+
+@pytest.mark.parametrize("rules", [scoring.DEFAULT_RULES, scoring.CUSTOM_RULES])
+def test_rules_cover_the_new_cases(rules):
+    for phrase in ("local associations", "0-4", "District grants", "country or region"):
+        assert phrase in rules
+
+
+def test_score_all_keeps_order_and_reports_each_outcome(monkeypatch):
+    def score(client, budget, profile, found, today, looking_for=""):
+        if found.id == "eu:1":
+            return scoring.Verdict(score=9, reason="a")
+        if found.id == "eu:2":
+            return None  # an unusable reply, retried next run
+        raise anthropic.APIConnectionError(request=None)
+
+    monkeypatch.setattr(scoring, "score_call", score)
+    calls = [call(1), call(2), call(3)]
+    outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", calls, TODAY)
+    assert [o.status for o in outcomes] == ["scored", "unusable", "stopped"]
+    assert outcomes[0].verdict.reason == "a"
+    assert isinstance(stopped, anthropic.APIConnectionError)
+
+
+def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch):
+    import threading
+
+    one_tried = threading.Event()
+    attempts = {"eu:2": 0}
+
+    def score(client, budget, profile, found, today, looking_for=""):
+        if found.id == "eu:1":
+            one_tried.wait(timeout=2)  # let eu:2 hit the limit first
+            return scoring.Verdict(score=9, reason="first")
+        attempts["eu:2"] += 1
+        one_tried.set()
+        if attempts["eu:2"] == 1:
+            raise LimitReached("x")
+        return scoring.Verdict(score=8, reason="second")
+
+    monkeypatch.setattr(scoring, "score_call", score)
+    calls = [call(1), call(2)]
+    outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", calls, TODAY, max_workers=2)
+    assert [o.status for o in outcomes] == ["scored", "scored"]
+    assert stopped is None
+    assert attempts["eu:2"] == 2  # it had to wait and retry once
+
+
+def test_score_all_does_not_deadlock_when_every_worker_hits_the_limit_at_once(monkeypatch):
+    def always_limited(client, budget, profile, found, today, looking_for=""):
+        raise LimitReached("x")
+
+    monkeypatch.setattr(scoring, "score_call", always_limited)
+    calls = [call(n) for n in range(1, 7)]
+    outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", calls, TODAY, max_workers=6)
+    assert all(o.status == "stopped" for o in outcomes)
+    assert isinstance(stopped, LimitReached)
+
+
+def test_score_all_handles_fewer_calls_than_workers():
+    outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", [], TODAY, max_workers=6)
+    assert outcomes == []
+    assert stopped is None

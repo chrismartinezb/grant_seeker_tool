@@ -7,7 +7,7 @@ from pathlib import Path
 import anthropic
 import requests
 
-from . import bdns, eu, scoring, settings, telegram, timing
+from . import bdns, eu, private_funders, scoring, settings, telegram, timing
 from .models import Call
 from .state import History
 from .usage import Budget, LimitReached, limit_from_env
@@ -15,6 +15,7 @@ from .usage import Budget, LimitReached, limit_from_env
 SOURCES = {
     "BDNS": lambda today, seen, terms: bdns.fetch_open_calls(today, seen, terms.bdns),
     "UE": lambda today, seen, terms: eu.fetch_open_calls(today, seen, terms.eu),
+    "UE-TERCEROS": lambda today, seen, terms: eu.fetch_pass_through_grants(today, seen),
 }
 
 
@@ -116,32 +117,36 @@ def main() -> None:
             telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit("Every source failed.")
 
-    checked, unscored, stopped = 0, 0, None
     calls.sort(key=soonest_first)
-    for position, call in enumerate(calls):
-        try:
-            verdict = scoring.score_call(
-                client, budget, profile, call, today, wanted.looking_for
-            )
-        except (LimitReached, anthropic.APIError) as error:
-            # Calls not reached stay out of the saved list, so the next run scores them.
-            stopped, left = error, len(calls) - position
-            why = (
-                f"se alcanzó el límite de gasto de ${budget.limit:.2f}"
-                if isinstance(error, LimitReached)
-                else "falló el servicio de IA"
-            )
-            problems.append(f"Quedan {left} convocatorias para la próxima vez: {why}.")
-            print(f"Stopped early ({type(error).__name__}), {left} calls left for next time")
-            break
-        if verdict is None:
+    # Threads only compute verdicts; this thread is the only one writing to the history,
+    # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
+    outcomes, stopped = scoring.score_all(client, budget, profile, calls, today, wanted.looking_for)
+    checked = unscored = left = 0
+    for call, outcome in zip(calls, outcomes, strict=True):
+        if outcome.status == "scored":
+            history.record(call, outcome.verdict, today, current)
+            checked += 1
+        elif outcome.status == "unusable":
             unscored += 1
-            continue
-        checked += 1
-        history.record(call, verdict, today, current)
+        else:  # "stopped": not reached, so it stays out of the saved list for next time
+            left += 1
+    if left:
+        why = (
+            f"se alcanzó el límite de gasto de ${budget.limit:.2f}"
+            if isinstance(stopped, LimitReached)
+            else "falló el servicio de IA"
+        )
+        problems.append(f"Quedan {left} convocatorias para la próxima vez: {why}.")
+        print(f"Stopped early ({type(stopped).__name__}), {left} calls left for next time")
     if unscored:
         problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
     print(f"Scored {checked} calls, {unscored} could not be scored")
+
+    if monthly:
+        # No AI and no network here: a fixed list, re-recorded so it survives a settings change.
+        for funder in private_funders.FUNDERS:
+            call, verdict = private_funders.to_entry(funder, today)
+            history.record(call, verdict, today, current)
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
@@ -149,7 +154,8 @@ def main() -> None:
     due = [
         entry
         for entry in history.waiting(current, scoring.MIN_SCORE, today)
-        if monthly or timing.cannot_wait(entry.call, today)
+        if monthly
+        or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
     ]
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
     footer = f"{describe_search(wanted, terms)}\n{usage}"
@@ -169,7 +175,7 @@ def main() -> None:
         print("Digest sent" if monthly else "Notice sent")
     else:
         print("Nothing that can't wait for the monthly digest")
-    if stopped and not checked:
+    if stopped and not checked and not due:
         sys.exit("No call could be scored.")
 
 

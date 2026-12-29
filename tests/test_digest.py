@@ -5,10 +5,15 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import bdns, eu, scoring, telegram, timing
+from grant_digest import bdns, eu, private_funders, scoring, telegram, timing
 from grant_digest.models import Call
 from grant_digest.scoring import Verdict
 from grant_digest.state import History
+
+
+def private_ids(year):
+    return {f"private:{f.slug}:{year}" for f in private_funders.FUNDERS}
+
 
 TODAY = date(2026, 12, 29)
 OPEN = {
@@ -40,6 +45,112 @@ def test_bdns_filter(change, reason):
     assert bdns.rejection_reason(OPEN | change, TODAY) == reason
 
 
+def _response(data):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(raise_for_status=lambda: None, json=lambda: data)
+
+
+def test_bdns_always_searches_the_fixed_topics_too(monkeypatch):
+    seen_queries = []
+
+    def fake_get(url, params, timeout):
+        seen_queries.append((params["descripcion"], params["descripcionTipoBusqueda"]))
+        return _response({"content": []})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    bdns.search_ids(TODAY, ["mi tema"])
+    assert ("mi tema", 2) in seen_queries
+    for fixed in bdns.FIXED_SEARCHES:
+        assert fixed in seen_queries
+
+
+def test_bdns_get_retries_once_then_succeeds(monkeypatch):
+    attempts = {"n": 0}
+
+    def flaky(url, params, timeout):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise requests.ConnectionError
+        return _response({"ok": True})
+
+    monkeypatch.setattr(requests, "get", flaky)
+    monkeypatch.setattr(bdns.time, "sleep", lambda seconds: None)
+    assert bdns.fetch_detail("1") == {"ok": True}
+    assert attempts["n"] == 2
+
+
+def test_bdns_waits_longer_before_retrying_after_a_rate_limit(monkeypatch):
+    attempts = {"n": 0}
+    waited = []
+
+    def rate_limited_once(url, params, timeout):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            response = requests.Response()
+            response.status_code = 429
+            raise requests.HTTPError(response=response)
+        return _response({"ok": True})
+
+    monkeypatch.setattr(requests, "get", rate_limited_once)
+    monkeypatch.setattr(bdns.time, "sleep", waited.append)
+    assert bdns.fetch_detail("1") == {"ok": True}
+    assert waited == [2.0]  # longer than the 0.5s used for other errors
+
+
+def test_bdns_get_gives_up_after_one_retry(monkeypatch):
+    def always_fails(url, params, timeout):
+        raise requests.ConnectionError
+
+    monkeypatch.setattr(requests, "get", always_fails)
+    monkeypatch.setattr(bdns.time, "sleep", lambda seconds: None)
+    with pytest.raises(requests.ConnectionError):
+        bdns.fetch_detail("1")
+
+
+def test_bulletin_date_is_read_from_a_bocm_link():
+    detail = {
+        "anuncios": [
+            {
+                "desDiarioOficial": "BOCM. B.O. DE LA COMUNIDAD DE MADRID",
+                "url": "https://www.bocm.es/boletin/CM_Orden_BOCM/2026/10/01/BOCM-20261001-77.PDF",
+            }
+        ]
+    }
+    assert bdns.bulletin_date(detail) == "2026-10-01"
+    assert bdns.bulletin_date({"anuncios": []}) is None
+    assert bdns.bulletin_date({}) is None
+
+
+def test_to_call_appends_the_bulletin_date_only_for_text_only_deadlines():
+    base = {
+        "descripcion": "X",
+        "fechaFinSolicitud": None,
+        "textFin": "10 días hábiles",
+        "anuncios": [
+            {
+                "desDiarioOficial": "BOCM",
+                "url": "https://www.bocm.es/boletin/CM_Orden_BOCM/2026/10/01/x.PDF",
+            }
+        ],
+    }
+    assert bdns.to_call("1", base).deadline == "10 días hábiles (BOCM: 2026-10-01)"
+    assert bdns.to_call("1", base | {"fechaFinSolicitud": "2027-01-01"}).deadline == "2027-01-01"
+    assert bdns.to_call("1", base | {"anuncios": []}).deadline == "10 días hábiles"
+
+
+def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
+    monkeypatch.setattr(bdns, "search_ids", lambda today, keywords: ["1", "2", "3"])
+    details = {
+        "1": OPEN | {"descripcion": "A"},
+        "2": OPEN | {"descripcion": "B", "tipoConvocatoria": "Concesión directa - nominativa"},
+        "3": OPEN | {"descripcion": "C"},
+    }
+    monkeypatch.setattr(bdns, "fetch_detail", lambda number: details[number])
+    found = bdns.fetch_open_calls(TODAY, seen={"bdns:3"}, keywords=[])
+    assert [c.title for c in found] == ["A"]  # 2 rejected, 3 already seen
+
+
 def test_eu_uses_next_deadline_and_drops_past_calls():
     def result(*dates):
         return {"metadata": {"identifier": ["LIFE-X"], "title": ["T"], "deadlineDate": list(dates)}}
@@ -55,6 +166,94 @@ def test_eu_falls_back_to_the_call_title():
     assert eu.to_call({"metadata": metadata}, TODAY).title == "Real title"
 
 
+def test_horizon_calls_are_dropped_before_scoring(monkeypatch):
+    def result(type_of_action):
+        return {
+            "metadata": {
+                "identifier": ["X"],
+                "title": ["T"],
+                "deadlineDate": ["2027-01-01"],
+                "typesOfAction": [type_of_action],
+            }
+        }
+
+    assert eu.to_call(result("HORIZON Innovation Actions"), TODAY) is None
+    assert eu.to_call(result("LIFE Project Grants"), TODAY) is not None
+    monkeypatch.setattr(eu, "DROP_HORIZON", False)
+    assert eu.to_call(result("HORIZON Innovation Actions"), TODAY) is not None
+
+
+def test_pass_through_search_stops_at_an_empty_page(monkeypatch):
+    pages = [[{"a": 1}] * eu.PAGE_SIZE, [{"a": 2}] * eu.PAGE_SIZE, []]
+    requested = []
+
+    def fake_post(url, params, files, timeout):
+        requested.append(params["pageNumber"])
+        batch = pages[params["pageNumber"] - 1]
+        return _response({"results": batch})
+
+    monkeypatch.setattr(eu.requests, "post", fake_post)
+    monkeypatch.setattr(eu.time, "sleep", lambda seconds: None)
+    results = eu.search_pass_through()
+    assert requested == [1, 2, 3]  # stopped once a page came back under PAGE_SIZE
+    assert len(results) == 2 * eu.PAGE_SIZE
+
+
+def test_pass_through_search_has_a_safety_cap_on_pages(monkeypatch):
+    requested = []
+
+    def always_full_page(url, params, files, timeout):
+        requested.append(params["pageNumber"])
+        return _response({"results": [{"a": 1}] * eu.PAGE_SIZE})
+
+    monkeypatch.setattr(eu.requests, "post", always_full_page)
+    monkeypatch.setattr(eu.time, "sleep", lambda seconds: None)
+    results = eu.search_pass_through()
+    assert len(requested) == eu.MAX_SAFETY_PAGES
+    assert len(results) == eu.MAX_SAFETY_PAGES * eu.PAGE_SIZE
+
+
+def test_pass_through_call_uses_reference_and_strips_html():
+    metadata = {
+        "REFERENCE": ["82COMPETITIVE_CALLen"],
+        "identifier": ["SHARED-BY-SEVERAL-CALLS"],
+        "callTitle": ["EHDEN Data Partner Call 6"],
+        "deadlineDate": ["2027-06-14T18:00:00.000+0000"],
+        "budget": ["2000000"],
+        "description": ["<p>Hello  <b>world</b></p>"],
+        "beneficiaryAdministration": ["<p>Who can apply</p>" + "x" * (eu.DETAIL_LENGTH + 500)],
+    }
+    result = {"metadata": metadata, "url": "https://example.org/topic-details/82"}
+    found = eu.to_pass_through_call(result, TODAY)
+    assert found.id == "eu:82COMPETITIVE_CALLen"  # not the shared identifier
+    assert found.title == "EHDEN Data Partner Call 6"
+    assert found.link == "https://example.org/topic-details/82"
+    assert "Hello world" in found.details
+    assert "<" not in found.details
+    who_line = next(line for line in found.details.splitlines() if line.startswith("Who can apply"))
+    assert len(who_line) <= len("Who can apply: ") + eu.DETAIL_LENGTH
+
+
+def test_pass_through_call_drops_missing_reference_and_past_deadlines():
+    no_reference = {"metadata": {"deadlineDate": ["2027-01-01"]}}
+    assert eu.to_pass_through_call(no_reference, TODAY) is None
+    past = {"metadata": {"REFERENCE": ["R"], "deadlineDate": ["2020-01-01"]}}
+    assert eu.to_pass_through_call(past, TODAY) is None
+
+
+def test_fetch_pass_through_grants_dedupes_by_reference_and_filters_seen(monkeypatch):
+    def fake_search():
+        return [
+            {"metadata": {"REFERENCE": ["R1"], "callTitle": ["A"], "deadlineDate": ["2027-01-01"]}, "url": "u1"},
+            {"metadata": {"REFERENCE": ["R1"], "callTitle": ["A again"], "deadlineDate": ["2027-01-01"]}, "url": "u1"},
+            {"metadata": {"REFERENCE": ["R2"], "callTitle": ["B"], "deadlineDate": ["2027-01-01"]}, "url": "u2"},
+        ]
+
+    monkeypatch.setattr(eu, "search_pass_through", fake_search)
+    assert {c.id for c in eu.fetch_pass_through_grants(TODAY, seen=set())} == {"eu:R1", "eu:R2"}
+    assert {c.id for c in eu.fetch_pass_through_grants(TODAY, seen={"eu:R1"})} == {"eu:R2"}
+
+
 def test_messages_are_escaped_ranked_and_split():
     matches = [(call(n, "<b>&" + "x" * 290), Verdict(score=6 + n % 3, reason="r" * 400)) for n in range(20)]
     messages = telegram.build_messages(matches, [])
@@ -62,6 +261,19 @@ def test_messages_are_escaped_ranked_and_split():
     assert all(len(m) <= telegram.MAX_LENGTH for m in messages)
     assert "&lt;b&gt;&amp;x" in messages[0]
     assert messages[0].index("8/10") < messages[0].index("https://")
+
+
+def test_private_funders_get_their_own_section_without_a_score():
+    ai_match = (call(1, "AICALL"), Verdict(score=8, reason="encaja"))
+    private_call = Call(
+        "private:x:2027", private_funders.SOURCE, "Fundación X", "https://x.example", "Continuo"
+    )
+    private_match = (private_call, Verdict(score=10, reason="Abierto · 1-2 € · asociaciones"))
+    text = "\n\n".join(telegram.build_messages([ai_match, private_match], []))
+    assert "Fundaciones y becas privadas: 1" in text
+    assert "Fundación X" in text and "Abierto" in text
+    assert "8/10" in text  # the AI match still shows its score
+    assert "10/10" not in text  # but the private funder doesn't
 
 
 def test_telegram_errors_never_contain_the_token(monkeypatch):
@@ -122,7 +334,7 @@ def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
     cli.main()
     assert "PRIVATE" in sent[0] and "BDNS" in sent[0]
     entries = History(path).entries
-    assert set(entries) == {"eu:1", "eu:2"}  # the unscored call is retried
+    assert set(entries) == {"eu:1", "eu:2"} | private_ids(2027)  # the unscored call is retried
     assert (entries["eu:1"].score, entries["eu:1"].reason) == (9, "encaja")
     assert (entries["eu:1"].checked, entries["eu:1"].sent) == ("2027-01-04", "2027-01-04")
     assert entries["eu:2"].sent == ""

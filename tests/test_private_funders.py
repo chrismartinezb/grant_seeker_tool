@@ -1,0 +1,57 @@
+from datetime import date
+
+from grant_digest import private_funders as pf
+from grant_digest import scoring
+
+
+def make_funder(**overrides):
+    base = dict(
+        slug="x",
+        name="Fundación X",
+        link="https://x.example",
+        amount="1.000-2.000 €",
+        who="asociaciones",
+        opens="Continuo",
+        closes="",
+        confirmed_open=True,
+        checked="2026-12-29",
+    )
+    base.update(overrides)
+    return pf.Funder(**base)
+
+
+def test_status_depends_only_on_confirmation():
+    assert pf.status(make_funder(confirmed_open=True)) == "Abierto"
+    assert pf.status(make_funder(confirmed_open=False)) == "Comprueba las fechas"
+
+
+def test_to_entry_builds_one_id_per_year_and_clears_the_scoring_threshold():
+    call, verdict = pf.to_entry(make_funder(), date(2027, 3, 1))
+    assert call.id == "private:x:2027"
+    assert call.source == pf.SOURCE
+    assert verdict.score >= scoring.MIN_SCORE
+
+
+def test_to_entry_omits_blank_fields_from_the_reason():
+    call, verdict = pf.to_entry(make_funder(amount="", who=""), date(2027, 1, 1))
+    assert verdict.reason == "Abierto"
+
+
+def test_to_entry_falls_back_from_closes_to_opens_to_a_placeholder():
+    with_opens = pf.to_entry(make_funder(opens="Continuo", closes=""), date(2027, 1, 1))[0]
+    assert with_opens.deadline == "Continuo"
+    with_neither = pf.to_entry(make_funder(opens="", closes=""), date(2027, 1, 1))[0]
+    assert with_neither.deadline == "sin fecha fija"
+
+
+def test_a_different_year_gets_a_different_id():
+    first = pf.to_entry(make_funder(), date(2027, 1, 1))[0]
+    second = pf.to_entry(make_funder(), date(2028, 1, 1))[0]
+    assert first.id != second.id
+
+
+def test_funders_list_has_no_duplicate_slugs_and_unconfirmed_ones_say_so():
+    assert len({f.slug for f in pf.FUNDERS}) == len(pf.FUNDERS)
+    for funder in pf.FUNDERS:
+        if not funder.confirmed_open:
+            assert pf.status(funder) == "Comprueba las fechas"
