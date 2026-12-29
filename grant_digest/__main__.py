@@ -9,6 +9,7 @@ import requests
 
 from . import bdns, eu, private_funders, scoring, telegram, timing
 from .feedback import Feedback
+from .guide import SHARE_OF_BUDGET, Guides
 from .models import Call
 from .state import History
 from .usage import Budget, LimitReached, limit_from_env
@@ -72,6 +73,7 @@ def main() -> None:
         print("The profile or the scoring changed: every open call is checked again")
         when = "" if monthly else " Lo que encaje llegará en el próximo resumen mensual."
         problems.append(f"El perfil o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}")
+
     calls, failed = [], 0
     for name, fetch in SOURCES.items():
         try:
@@ -92,13 +94,18 @@ def main() -> None:
     # never pays for old calls again.
     team = Feedback(args.data)
     team.load()
+    examples = team.prompt()
+
+    def judge(some: list[Call]) -> tuple[list[scoring.Outcome], BaseException | None]:
+        return scoring.score_all(
+            client, budget, profile, some, today, feedback=examples
+        )
 
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
-    outcomes, stopped = scoring.score_all(
-        client, budget, profile, calls, today, feedback=team.prompt()
-    )
+    with budget.holding(SHARE_OF_BUDGET):
+        outcomes, stopped = judge(calls)
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if outcome.status == "scored":
@@ -121,7 +128,7 @@ def main() -> None:
     print(f"Scored {checked} calls, {unscored} could not be scored")
 
     if monthly:
-        # No AI and no network here: a fixed list, re-recorded so it survives a profile or scoring change.
+        # No AI and no network here: a fixed list, re-recorded so it survives a new fingerprint.
         for funder in private_funders.FUNDERS:
             call, verdict = private_funders.to_entry(funder, today)
             sent = private_funders.take_yearly_entries(history.entries, call.id)
@@ -133,7 +140,11 @@ def main() -> None:
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
-        team.add_new([e for e in history.entries.values() if e.settings == current], today)
+        team.add_new(
+            [e for e in history.entries.values() if e.settings == current],
+            today,
+            judge=lambda some: judge(some)[0],
+        )
         team.save()
     problems += team.problems
 
@@ -143,10 +154,24 @@ def main() -> None:
         if monthly
         or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
     ]
+    # Best first and private funders last, in case the limit is reached on the way.
+    due.sort(key=lambda e: (e.source == private_funders.SOURCE, -e.score))
+    guides = Guides(args.data)
+    without = guides.write_missing(
+        client, budget, profile, [e.call for e in due], today, current
+    )
+    print(f"Details: {len(due) - without} of {len(due)} calls to send have them")
+    if not args.dry_run:
+        guides.save()  # before sending, for the same reason as the history
+
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
     footer = "\n".join(filter(None, [team.summary(), usage]))
     messages = telegram.build_messages(
-        [(entry.call, entry.verdict) for entry in due], problems, footer, monthly
+        [(entry.call, entry.verdict) for entry in due],
+        problems,
+        footer,
+        monthly,
+        {entry.id: guide for entry in due if (guide := guides.get(entry.id, current))},
     )
     if args.dry_run:
         print("\n\n".join(messages))

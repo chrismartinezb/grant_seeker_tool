@@ -4,6 +4,8 @@ import json
 import math
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import anthropic
 from anthropic.types import ParsedMessage, Usage
@@ -59,6 +61,18 @@ class Budget:
         self.calls = 0
         self._reserved = 0.0
         self._lock = threading.Lock()
+
+    @contextmanager
+    def holding(self, share: float) -> Iterator[None]:
+        """Keep a share of the limit out of reach for a while, for what has to run later."""
+        amount = self.limit * share
+        with self._lock:
+            self._reserved += amount
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._reserved -= amount
 
     def parse(
         self, client: anthropic.Anthropic, *, model: str, max_tokens: int, **request
