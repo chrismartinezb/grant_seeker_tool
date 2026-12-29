@@ -146,8 +146,10 @@ def main() -> None:
         # No AI and no network here: a fixed list, re-recorded so it survives a settings change.
         for funder in private_funders.FUNDERS:
             call, verdict = private_funders.to_entry(funder, today)
+            sent = private_funders.take_yearly_entries(history.entries, call.id)
             history.record(call, verdict, today, current)
             entry = history.entries[call.id]
+            entry.sent = entry.sent or sent
             if private_funders.due_again(entry.sent, today):
                 entry.sent = ""
 

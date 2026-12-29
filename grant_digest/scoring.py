@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from .models import Call
 from .usage import Budget, LimitReached
 
-MODEL = "claude-sonnet-5"
+MODEL = "claude-opus-5-6"
 MIN_SCORE = 6  # calls scoring this or more are sent
 MAX_WORKERS = 6
 

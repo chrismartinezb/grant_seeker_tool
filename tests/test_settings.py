@@ -104,6 +104,27 @@ def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
         assert ("Fundaciones y becas privadas" in sent[0]) is shown
 
 
+def test_funders_sent_under_the_old_yearly_ids_are_not_sent_again(run):  # noqa: F811
+    path, sent, monkeypatch = run
+    only(monkeypatch)
+    on(monkeypatch, 2026, 12, 7)
+    cli.main()
+    history = History(path)
+    for key in [k for k in history.entries if k.startswith("private:")]:
+        entry = history.entries.pop(key)
+        entry.id = f"{key}:2026"
+        history.entries[entry.id] = entry
+    history.save()
+    sent.clear()
+
+    on(monkeypatch, 2027, 1, 4)
+    cli.main()
+    assert "Fundaciones y becas privadas" not in sent[0]
+    entries = History(path).entries
+    assert all(entries[f"private:{f.slug}"].sent == "2026-12-07" for f in private_funders.FUNDERS)
+    assert not any(key.endswith(":2026") for key in entries)
+
+
 def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
     _, sent, monkeypatch = run
     pin(monkeypatch, PIN, allowed=False)

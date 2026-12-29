@@ -96,9 +96,9 @@ The evaluation uses the same prompt and score threshold as the digest. It report
 | System | Precision | Recall | Same answer every run | Cost per 100 calls | Median time |
 |---|---|---|---|---|---|
 | Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) | n/a | none | instant |
-| Claude Sonnet 5 (used by the digest) | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
+| Claude Sonnet 5 | 100% (44% to 100%) | 50% (19% to 81%) | 98% | $0.36 | 1.7 s |
 | Claude Haiku 5.5 | 80% (38% to 96%) | 67% (30% to 90%) | 95% | $0.02 | 1.2 s |
-| Claude Opus 5.6 | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
+| Claude Opus 5.6 (used by the digest) | 100% (51% to 100%) | 67% (30% to 90%) | 100% | $0.73 | 1.8 s |
 | Claude Fable 5.2 | 100% (57% to 100%) | 83% (44% to 97%) | 100% | $2.05 | 2.6 s |
 
 Measured in December 2026, three runs per model. Brackets show 95% intervals. With only six calls
@@ -107,12 +107,13 @@ worth sending, one call moves recall by 17 points, so this does not show which m
 All four models beat the keyword baseline on precision. Of the six calls worth sending, Sonnet
 finds three, Haiku and Opus four, and Fable five. All four miss the LIFE call on nature
 governance, so its label deserves a second look. Fable costs almost six times as much as Sonnet.
-Opus and Fable are only compared here; the digest doesn't use them.
+The digest uses Opus: it found a public science communication call that Sonnet missed, and the
+one call Fable found beyond it is a large LIFE project, hard for a small association to apply to.
 
 ### An AI judge for the written reasons
 
 Labels show whether the right calls were sent, but not whether the one-sentence reason can be
-trusted. A second, stronger model (Claude Opus 5.6) grades each reason on two yes/no questions:
+trusted. A second pass by Claude Opus 5.6 grades each reason on two yes/no questions:
 
 - **Grounded:** is every claim supported by the call or the profile? This catches made-up
   amounts and requirements.
@@ -127,7 +128,7 @@ Cohen's kappa, which discounts agreement by luck.
 |---|---|---|
 | Claude Sonnet 5 | 68% (53% to 80%) | 100% (92% to 100%) |
 | Claude Haiku 5.5 | 68% (53% to 80%) | 100% (92% to 100%) |
-| Claude Opus 5.6 (also the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
+| Claude Opus 5.6 (used by the digest, and the judge) | 75% (61% to 85%) | 100% (92% to 100%) |
 | Claude Fable 5.2 | 73% (58% to 84%) | 100% (92% to 100%) |
 
 The judge got all 16 known answers right on both questions. **Between a quarter and a third of
@@ -137,7 +138,7 @@ These are often reasonable guesses, but read the official text before relying on
 has checked the judge's grades yet. Opus grades its own reasons here, which may favour it.
 
 ```bash
-python -m evals.run --models claude-sonnet-5 claude-haiku-5-5 --judge --sheet reasons.csv
+python -m evals.run --models claude-opus-5-6 claude-sonnet-5 --judge --sheet reasons.csv
 # hide the last two columns, fill in the two "your_" columns, then:
 python -m evals.judge reasons.csv
 ```
@@ -168,7 +169,7 @@ This repository is public, so its code, history, workflow logs and artifacts are
   can start a digest. People with write access here can start the evaluation, if its key is set. During a run the bot reads one thing, the pinned message, and
   only follows it if a group admin (or the person in a private chat) wrote it. Pinning never starts
   a run. A fork doesn't get the secrets.
-- **Limit per run:** a digest stops before it could spend more than $1.00. Change that with a
+- **Limit per run:** a digest stops before it could spend more than $2.50. Change that with a
   repository variable named `MAX_USD_PER_RUN`. Calls it didn't reach are scored next time, and the
   message says how many are left. The evaluation has its own limit, `--max-usd`, of $4.00.
 - **Usage:** each message ends with the number of API calls and their estimated cost.
