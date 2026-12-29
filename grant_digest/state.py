@@ -27,6 +27,7 @@ class Entry:
     checked: str  # ISO date
     sent: str  # ISO date, or empty
     settings: str  # fingerprint of the profile, search, model and prompt it was scored with
+    too_late: str = ""  # "yes" if it was good but there was no time, to watch for the next edition
 
     @property
     def call(self) -> Call:
@@ -67,6 +68,7 @@ class History:
             checked=today.isoformat(),
             sent=before.sent if before else "",  # a new search doesn't send a call twice
             settings=settings,
+            too_late="yes" if verdict.too_late else "",
         )  # fmt: skip
 
     def waiting(self, settings: str, minimum: int, today: date) -> list[Entry]:

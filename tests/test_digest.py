@@ -38,7 +38,7 @@ def call(n=1, title="Clima", deadline="2027-06-30"):
         ({"fechaFinSolicitud": None, "abierto": False, "textFin": "20 días hábiles"}, None),
         ({"fechaFinSolicitud": None, "abierto": False}, "closed"),
         ({"tipoConvocatoria": "Concesión directa - nominativa"}, "not competitive"),
-        ({"tiposBeneficiarios": [{"descripcion": "PERSONAS FÍSICAS"}]}, "legal entities not eligible"),
+        ({"tiposBeneficiarios": [{"descripcion": "PERSONAS FÍSICAS"}]}, "applicant not eligible"),
         ({"tiposBeneficiarios": None}, None),
     ],
 )
@@ -141,7 +141,7 @@ def test_to_call_appends_the_bulletin_date_only_for_text_only_deadlines():
 
 
 def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
-    monkeypatch.setattr(bdns, "search_ids", lambda today, keywords: ["1", "2", "3"])
+    monkeypatch.setattr(bdns, "search_ids", lambda today, keywords, applicants: ["1", "2", "3"])
     details = {
         "1": OPEN | {"descripcion": "A"},
         "2": OPEN | {"descripcion": "B", "tipoConvocatoria": "Concesión directa - nominativa"},
@@ -419,8 +419,8 @@ def test_one_digest_a_month(last, today, due):
 def test_time_to_apply_is_counted_from_the_next_digest():
     today = date(2027, 1, 11)
     assert timing.next_digest(today) == date(2027, 2, 1)
-    assert timing.cannot_wait(call(deadline="2027-02-07"), today)
-    assert not timing.cannot_wait(call(deadline="2027-02-08"), today)
+    assert timing.cannot_wait(call(deadline="2027-02-21"), today)
+    assert not timing.cannot_wait(call(deadline="2027-02-22"), today)
 
 
 def test_titles_cannot_become_spreadsheet_formulas(tmp_path):

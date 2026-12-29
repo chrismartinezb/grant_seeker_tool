@@ -80,6 +80,12 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 - **Qué buscamos** replaces the built-in topics. Claude turns it into search words for BDNS in one
   small call, and the digest shows them so the team can check. EU calls are all read anyway, and
   the scoring takes the topics into account.
+- With nothing pinned, the search can come from the saved profile, if it ends with these sections:
+  `Qué buscamos:` (the topics), `Palabras de búsqueda:` (one BDNS search per line, so Claude doesn't
+  have to choose them) and `Tipos de solicitante:` (`asociación`, `empresa`, `persona`; only
+  associations if left out).
+- The profile can also hold the team's own rules, such as what share of the costs a grant must pay.
+  They win over the built-in scoring guide.
 - When either changes, open calls are checked again. Calls already sent are not sent again.
 - To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
   Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
@@ -87,6 +93,13 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 - It applies at the next run because there is no server listening. The regions searched, national
   and Madrid, are still set in `bdns.py`. The fixed associations-and-volunteering searches
   (`bdns.FIXED_SEARCHES`) run no matter what is pinned.
+
+## Watch for the next edition
+
+A grant that suits the association but leaves too little time to apply is marked in the history. So is
+one whose comment in the feedback sheet gives `PLAZO` as a reason or asks for the "próxima edición".
+Once it has closed, a new call with the same EU identifier or nearly the same title, years aside, is
+sent straight away, whatever its score. Titles can repeat between towns, so check that it is the same one.
 
 ## Learn from the team's feedback
 

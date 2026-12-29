@@ -29,14 +29,15 @@ COLUMNS = [
 ]  # fmt: skip
 NEEDED = {"Fecha", "Ayuda", "Decisión", "Por qué", "ID"}  # to read the answers back
 CHOICES = ["sí", "quizás", "no"]
+SPELLINGS = {"quiza": "quizás"}  # without accents, other ways to write a choice
 READ_RANGE = "A1:Z5000"
 
 MIN_SCORE = 3  # lower than for Telegram, so that the team also judges what came close
 MAX_NEW_ROWS = 10
 MAX_EXAMPLES = 12
 MAX_TITLE = 120
-MAX_REASON = 200
-MAX_LENGTH = 4000  # characters of all the examples together, which are paid for on every call
+MAX_REASON = 400
+MAX_LENGTH = 5000  # characters of all the examples together, which are read on every call
 HOLDOUT_FROM = 30  # with this many answers, a third are kept to test the model, never shown to it
 
 # Not part of scoring.version() on purpose: a new comment, or a change here, applies to new calls
@@ -74,7 +75,8 @@ def _decision(text: str) -> str | None:
 
     if not text.strip():
         return ""
-    return next((choice for choice in CHOICES if bare(choice) == bare(text)), None)
+    typed = bare(text)
+    return next((c for c in CHOICES if bare(c) == typed), SPELLINGS.get(typed))
 
 
 def _kind(call_id: str) -> str:

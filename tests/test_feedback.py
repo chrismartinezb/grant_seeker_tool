@@ -276,7 +276,8 @@ def test_the_model_sees_the_examples_and_the_budget_counts_them():
     scoring.ask(client, Budget(1.0), "p", call, TODAY)
     scoring.ask(client, Budget(1.0), "p", call, TODAY, feedback="EXAMPLES")
     plain, shown = (request["messages"][0]["content"] for request in client.sent)
-    assert shown == f"EXAMPLES\n\nThe call to judge:\n{plain}"
+    assert shown[0]["text"] == "EXAMPLES\n\nThe call to judge:" and shown[0]["cache_control"]
+    assert shown[1:] == plain  # the examples come first, so that they can be cached
     assert client.sent[0]["system"] == client.sent[1]["system"]
     with pytest.raises(scoring.LimitReached):
         scoring.ask(client, Budget(0.11), "p", call, TODAY, feedback="x" * 20_000)
@@ -336,3 +337,8 @@ def test_a_dry_run_does_not_write_to_the_sheet(run, google, monkeypatch, tmp_pat
     cli.main()
     assert not google.rows
     assert not (tmp_path / "feedback.csv").exists()
+
+
+@pytest.mark.parametrize("typed", ["Quizá", "quizas", "QUIZÁS."])
+def test_every_way_to_write_maybe_counts(typed):
+    assert feedback._decision(typed) == "quizás"

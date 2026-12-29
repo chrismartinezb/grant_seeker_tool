@@ -173,6 +173,61 @@ def test_topics_replace_the_built_in_rules():
     client, sent = fake_client(scoring.Verdict(score=1, reason="no"))
     for topics in ("", "teatro {x}"):
         scoring.score_call(client, usage.Budget(1), "P", call(), TODAY, topics)
-    default, custom = (request["system"] for request in sent)
+    default, custom = (request["system"][0]["text"] for request in sent)
     assert "about climate" in default and "looking_for" not in default
     assert "teatro {x}" in custom and "about climate" not in custom
+
+
+SAVED = """- Name: PRIVATE-NAME
+- Quién la pide: la asociación
+
+## Qué buscamos:
+podcasts
+
+Tipos de solicitante: asociación, empresa y persona
+
+PALABRAS DE BÚSQUEDA:
+- narrativas climáticas
+- pódcast
+"""
+
+
+def test_one_profile_can_hold_the_search_too():
+    saved = settings.read_profile(SAVED)
+    assert saved.text == "- Name: PRIVATE-NAME\n- Quién la pide: la asociación"
+    assert saved.looking_for == "podcasts"
+    assert saved.words == ("narrativas climáticas", "pódcast")
+    assert saved.applicants == ("asociación", "empresa", "persona")
+
+
+def test_a_profile_without_sections_is_left_as_it_is():
+    assert settings.read_profile("P") == settings.SavedProfile("P")
+    with pytest.raises(ValueError):
+        settings.read_profile("P\nTipos de solicitante: marcianos")
+
+
+@pytest.mark.parametrize("pinned", ["", "Qué buscamos: teatro"])
+def test_the_saved_search_is_used_until_something_is_pinned(run, pinned):  # noqa: F811
+    path, sent, monkeypatch = run
+    asked = []
+    monkeypatch.setenv("ORG_PROFILE", SAVED)
+    monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: (pinned, True))
+    monkeypatch.setattr(settings, "search_terms", lambda client, budget, wanted: asked.append(wanted) or TERMS)
+    searches, judged = [], []
+    monkeypatch.setattr(
+        cli, "SOURCES", {"BDNS": lambda today, seen, terms: searches.append(terms) or [call(1)]}
+    )
+    monkeypatch.setattr(
+        scoring, "score_call",
+        lambda client, budget, profile, c, today, wanted, *_: judged.append((profile, wanted))
+        or scoring.Verdict(score=9, reason="ok"),
+    )  # fmt: skip
+    cli.main()
+    assert searches[0].applicants == ("asociación", "empresa", "persona")
+    if pinned:
+        assert asked == ["teatro"] and searches[0].bdns == TERMS.bdns
+        assert judged[0][1] == "teatro"
+    else:
+        assert asked == [] and searches[0].bdns == ["narrativas climáticas", "pódcast"]
+        assert judged[0] == (settings.read_profile(SAVED).text, "podcasts")
+    assert "PRIVATE-NAME" not in "".join(sent)

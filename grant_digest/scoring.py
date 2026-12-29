@@ -40,13 +40,15 @@ Score 0: calls limited to a country or region the association is not in.
 {DISTRICT_RULE}"""
 
 # Used when the team says what it is looking for in the pinned Telegram message.
-CUSTOM_RULES = f"""Score 7-10: calls that fund what the association is looking for, open to associations;
+CUSTOM_RULES = f"""Score 7-10: calls that fund what the association is looking for, open to it or to another applicant
+named in the profile;
 or general grants for local associations whose stated conditions the profile clearly meets, even
 if unrelated to what it is looking for.
 Score 0-4: large research consortia (such as Horizon Europe) where the association could at most
 join as a minor partner.
 Score 0-2: calls unrelated to what it is looking for, whose stated conditions the profile does not
-meet; individual scholarships and prizes; calls limited to schools.
+meet; calls limited to schools; prizes and scholarships for individuals, unless the profile names
+people who can apply and the call suits their work.
 Score 0: calls limited to a country or region the association is not in.
 
 {DISTRICT_RULE}
@@ -56,9 +58,21 @@ Score 0: calls limited to a country or region the association is not in.
 </looking_for>"""
 
 INSTRUCTIONS = """You screen public funding calls for the association described below.
-Judge whether it could realistically apply, not only whether the topic matches.
+Judge whether it could realistically apply, not only whether the topic matches. If the profile
+names other applicants, such as a company or a person, a call open to any of them counts: say in
+the reason which one should apply.
 
 {rules}
+
+The profile may have rules of its own. They win over the scores above. If the call text shows that
+one of them rules the call out, score 0-2 and name the rule. If the text doesn't say, don't assume
+the worst: judge the rest, and name what needs checking.
+
+Don't assume that a European call needs partners. If the text doesn't say whether one applicant can
+apply alone, that needs checking.
+
+Set too_late only when the call would score 6 or more if there were more time, but there is too
+little left, by the profile's own rule if it has one. Then score 3.
 
 Some deadlines are only given as text, counted from publication. If today's date shows
 the deadline has clearly passed, score 0.
@@ -90,11 +104,18 @@ def version() -> str:
 class Verdict(BaseModel):
     score: int = Field(description="Fit from 0 (irrelevant) to 10 (ideal)")
     reason: str
+    too_late: bool = Field(
+        default=False, description="Good for the association, but too little time is left to apply"
+    )
 
     @field_validator("reason")
     @classmethod
     def _drop_leftovers(cls, reason: str) -> str:
         return LEFTOVER.sub(r"\1", INVISIBLE.sub("", reason)).strip()
+
+
+def _cached(text: str) -> dict:
+    return {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
 
 
 def ask(
@@ -112,15 +133,19 @@ def ask(
         client,
         model=model,
         max_tokens=4000,
-        system=INSTRUCTIONS.format(rules=rules, profile=profile),
+        # The same for every call of a run, so it is cached and only the call is paid in full.
+        system=[_cached(INSTRUCTIONS.format(rules=rules, profile=profile))],
         messages=[
             {
                 "role": "user",
-                "content": (
-                    (f"{feedback}\n\nThe call to judge:\n" if feedback else "")
-                    + f"Today: {today}\nTitle: {call.title}\n"
-                    f"Deadline: {call.deadline}\n{call.details}"
-                ),
+                "content": [
+                    *([_cached(f"{feedback}\n\nThe call to judge:")] if feedback else []),
+                    {
+                        "type": "text",
+                        "text": f"Today: {today}\nTitle: {call.title}\n"
+                        f"Deadline: {call.deadline}\n{call.details}",
+                    },
+                ],
             }
         ],
         output_config={"effort": EFFORT},

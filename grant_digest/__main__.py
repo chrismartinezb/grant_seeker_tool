@@ -1,21 +1,24 @@
 import argparse
 import os
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import anthropic
 import requests
 
-from . import bdns, eu, private_funders, scoring, settings, telegram, timing
+from . import bdns, editions, eu, private_funders, scoring, settings, telegram, timing
 from .feedback import Feedback
 from .guide import SHARE_OF_BUDGET, Guides
 from .models import Call
-from .state import History
+from .state import Entry, History
 from .usage import Budget, LimitReached, limit_from_env
 
+NEW_EDITION = "Parece una nueva edición"
+
 SOURCES = {
-    "BDNS": lambda today, seen, terms: bdns.fetch_open_calls(today, seen, terms.bdns),
+    "BDNS": lambda today, seen, terms: bdns.fetch_open_calls(today, seen, terms.bdns, terms.applicants),
     "UE": lambda today, seen, terms: eu.fetch_open_calls(today, seen),
     "UE-TERCEROS": lambda today, seen, terms: eu.fetch_pass_through_grants(today, seen),
 }
@@ -44,11 +47,16 @@ def read_settings(token: str, chat_id: str) -> tuple[settings.Settings, list[str
     return wanted or settings.Settings(), []
 
 
-def describe_search(wanted: settings.Settings, terms: settings.SearchTerms) -> str:
+def describe_search(wanted: settings.Settings, terms: settings.Search, pinned: bool = True) -> str:
     if not wanted.looking_for:
         return "Búsqueda: temas por defecto" + (" y descripción fijada" if wanted.about else "")
     words = ", ".join(terms.bdns)
-    return f"Búsqueda según el mensaje fijado: {wanted.looking_for[:300]}\nPalabras: {words[:900]}"
+    where = f"el mensaje fijado: {wanted.looking_for[:300]}" if pinned else "el perfil guardado"
+    return f"Búsqueda según {where}\nPalabras: {words[:900]}"
+
+
+def cannot_wait(entry: Entry, today: date) -> bool:
+    return entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today)
 
 
 def soonest_first(call: Call) -> str:
@@ -79,6 +87,10 @@ def main() -> None:
         sys.exit("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.")
 
     profile = load_profile()
+    try:
+        saved = settings.read_profile(profile)
+    except ValueError as error:
+        sys.exit(f"The profile can't be read: {error}.")
     budget = Budget(limit_from_env())
     client = anthropic.Anthropic()
     history = History(args.data)
@@ -88,20 +100,26 @@ def main() -> None:
     # From here on, log counts only: titles, scores, reasons and settings must stay private.
     wanted, problems = read_settings(token, chat_id)
     current = settings.fingerprint(token, profile, wanted)
+    pinned = bool(wanted.looking_for)
+    if not pinned:
+        wanted = replace(wanted, looking_for=saved.looking_for)
     seen = history.checked_with(current)
     if history.entries and not seen:
         print("The settings or the scoring changed: every open call is checked again")
         when = "" if monthly else " Lo que encaje llegará en el próximo resumen mensual."
         problems.append(f"La búsqueda o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}")
     try:
-        terms = settings.search_terms(client, budget, wanted.looking_for)
+        words = list(saved.words) if saved.words and not pinned else None
+        terms = settings.Search(
+            words or settings.search_terms(client, budget, wanted.looking_for).bdns, saved.applicants
+        )
     except (LimitReached, anthropic.APIError, ValueError) as error:
         # Searching for the old topics instead would send grants nobody asked for.
         if not args.dry_run:
             problems.append("No se pudo preparar la búsqueda; se reintentará la próxima vez.")
             telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit(f"Could not prepare the search ({type(error).__name__}).")
-    profile = settings.merge_profile(profile, wanted)
+    profile = settings.merge_profile(saved.text, wanted)
 
     calls, failed = [], 0
     for name, fetch in SOURCES.items():
@@ -177,11 +195,22 @@ def main() -> None:
         team.save()
     problems += team.problems
 
+    # A new edition of a grant that came too late is always sent, and straight away.
+    asked = {a.id for a in team.answers.values() if editions.wanted_again(a.reason)}
+    watched = [e for e in history.entries.values() if e.too_late or e.id in asked]
+    reopened = set()
+    for entry in history.waiting(current, 0, today):
+        old = editions.earlier_edition(entry, watched, today)
+        if old and entry.source != private_funders.SOURCE:
+            reopened.add(entry.id)
+            if not entry.reason.startswith(NEW_EDITION):
+                entry.reason = f"{NEW_EDITION} de «{old.title[:120]}», que se guardó. {entry.reason}"
+
     due = [
         entry
-        for entry in history.waiting(current, scoring.MIN_SCORE, today)
-        if monthly
-        or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
+        for entry in history.waiting(current, 0, today)
+        if entry.id in reopened
+        or (entry.score >= scoring.MIN_SCORE and (monthly or cannot_wait(entry, today)))
     ]
     # Best first and private funders last, in case the limit is reached on the way.
     due.sort(key=lambda e: (e.source == private_funders.SOURCE, -e.score))
@@ -194,7 +223,7 @@ def main() -> None:
         guides.save()  # before sending, for the same reason as the history
 
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
-    footer = "\n".join(filter(None, [describe_search(wanted, terms), team.summary(), usage]))
+    footer = "\n".join(filter(None, [describe_search(wanted, terms, pinned), team.summary(), usage]))
     messages = telegram.build_messages(
         [(entry.call, entry.verdict) for entry in due],
         problems,

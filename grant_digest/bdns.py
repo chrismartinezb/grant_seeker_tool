@@ -15,7 +15,16 @@ PUBLIC_PAGE = "https://www.infosubvenciones.es/bdnstrans/GE/es/convocatorias/{}"
 SOURCE = "BDNS"
 
 LOOKBACK_DAYS = 60
-BENEFICIARY_TYPES = "2,5"
+# Who applies, in the words used in the profile, and the portal's codes for each. The portal has
+# one code for small companies and the self-employed together.
+ASSOCIATION = "asociación"
+APPLICANTS = {ASSOCIATION: "2", "empresa": "3", "persona": "1,3"}
+UNSPECIFIED = "5"
+KIND_NAMES = {
+    ASSOCIATION: ("JURÍDICA", "JURIDICA"),
+    "empresa": ("PYME",),
+    "persona": ("PERSONAS FÍSICAS", "PERSONAS FISICAS"),
+}
 REGIONS = "1,25,26,27"  # national + Madrid at each NUTS level
 MAX_WORKERS = 4
 ATTEMPTS = 6
@@ -73,7 +82,14 @@ def _get(url: str, params: dict) -> dict:
             time.sleep(RATE_LIMIT_WAIT * 2**attempt if rate_limited else 0.5)
 
 
-def search_ids(today: date, keywords: list[str]) -> list[str]:
+def beneficiary_codes(applicants: tuple[str, ...]) -> str:
+    codes = {code for kind in applicants for code in APPLICANTS[kind].split(",")}
+    return ",".join(sorted(codes | {UNSPECIFIED}))
+
+
+def search_ids(
+    today: date, keywords: list[str], applicants: tuple[str, ...] = (ASSOCIATION,)
+) -> list[str]:
     since = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%d/%m/%Y")
     queries = [(keyword, 2) for keyword in keywords] + FIXED_SEARCHES
 
@@ -90,7 +106,7 @@ def search_ids(today: date, keywords: list[str]) -> list[str]:
                 "order": "fechaRecepcion",
                 "direccion": "desc",
                 "fechaDesde": since,
-                "tiposBeneficiario": BENEFICIARY_TYPES,
+                "tiposBeneficiario": beneficiary_codes(applicants),
                 "regiones": REGIONS,
             },
         )
@@ -124,7 +140,9 @@ def _parse_date(value: str | None) -> date | None:
         return None
 
 
-def rejection_reason(detail: dict, today: date) -> str | None:
+def rejection_reason(
+    detail: dict, today: date, applicants: tuple[str, ...] = (ASSOCIATION,)
+) -> str | None:
     """Why this call can't be applied for, or None if it should be scored."""
     kind = (detail.get("tipoConvocatoria") or "").lower()
     if any(word in kind for word in ("directa", "nominativa", "instrumental")):
@@ -142,9 +160,9 @@ def rejection_reason(detail: dict, today: date) -> str | None:
     who = " ".join(
         b.get("descripcion") or "" for b in detail.get("tiposBeneficiarios") or []
     ).upper()
-    if who and "JURÍDICA" not in who and "JURIDICA" not in who:
-        return "legal entities not eligible"
-    if prefilter.for_individuals(detail.get("descripcion") or ""):
+    if who and not any(name in who for kind in applicants for name in KIND_NAMES[kind]):
+        return "applicant not eligible"
+    if "persona" not in applicants and prefilter.for_individuals(detail.get("descripcion") or ""):
         return "for individuals"
     return None
 
@@ -178,12 +196,17 @@ def to_call(number: str, detail: dict) -> Call:
     )
 
 
-def fetch_open_calls(today: date, seen: set[str], keywords: list[str]) -> list[Call]:
-    numbers = [n for n in search_ids(today, keywords) if f"bdns:{n}" not in seen]
+def fetch_open_calls(
+    today: date,
+    seen: set[str],
+    keywords: list[str],
+    applicants: tuple[str, ...] = (ASSOCIATION,),
+) -> list[Call]:
+    numbers = [n for n in search_ids(today, keywords, applicants) if f"bdns:{n}" not in seen]
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         details = pool.map(fetch_detail, numbers)
         return [
             to_call(number, detail)
             for number, detail in zip(numbers, details, strict=True)
-            if rejection_reason(detail, today) is None
+            if rejection_reason(detail, today, applicants) is None
         ]
