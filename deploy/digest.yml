@@ -50,7 +50,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ORG_PROFILE: ${{ secrets.ORG_PROFILE }}
-          MAX_USD_PER_RUN: ${{ vars.MAX_USD_PER_RUN }} # optional, 1.00 if not set
+          MAX_USD_PER_RUN: ${{ vars.MAX_USD_PER_RUN }} # optional, 2.50 if not set
         run: python -m grant_digest --data "$GITHUB_WORKSPACE/private/data" ${{ inputs.digest && '--digest' || '' }}
 
       # Also after a failure, so that calls already paid for are not scored again.

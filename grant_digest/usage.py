@@ -18,7 +18,7 @@ PRICES = {
     "claude-fable-5-2": (8.00, 40.00),  # only used by the evaluation
 }
 
-DEFAULT_LIMIT_USD = 1.00
+DEFAULT_LIMIT_USD = 2.50
 SCHEMA_TOKENS = 1500  # allowance for the output format the API adds to the prompt
 
 
