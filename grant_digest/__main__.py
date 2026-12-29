@@ -235,6 +235,7 @@ def main() -> None:
         usage += f". Búsqueda de fundaciones: ${extra.spent:.2f} de ${extra.limit:.2f}"
         funders.save()  # before sending, for the same reason as the history
     suggestions = funders.unsent() if monthly else []
+    print(usage)  # amounts only
     footer = "\n".join(filter(None, [team.summary(), usage]))
     messages = telegram.build_messages(
         [(entry.call, entry.verdict) for entry in due],

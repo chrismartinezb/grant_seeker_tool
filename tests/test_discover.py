@@ -76,6 +76,13 @@ def test_searches_find_new_readable_funders_and_never_see_the_profile(tmp_path):
     assert len(again.rows) == 1  # not suggested twice
 
 
+def test_a_search_late_in_a_month_is_not_repeated_days_later(tmp_path):
+    funders = discover.Funders(tmp_path)
+    assert funders.search_is_due(date(2026, 12, 29))
+    funders.last_search = date(2026, 12, 29)
+    assert not funders.search_is_due(date(2027, 1, 4)) and funders.search_is_due(date(2027, 2, 1))
+
+
 def test_the_search_stops_at_its_limit_and_says_so(tmp_path):
     claude = Claude(input_tokens=245_000)  # $0.98 and two searches: $1.00 a topic
     budget = Budget(2.5)

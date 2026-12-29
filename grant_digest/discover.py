@@ -7,7 +7,7 @@ The searches never see the association's profile: they use the general topics be
 import csv
 import os
 from dataclasses import astuple, dataclass, fields
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import anthropic
@@ -22,6 +22,7 @@ from .state import plain
 from .usage import Budget, LimitReached
 
 DEFAULT_LIMIT_USD = 3.00  # for the monthly search alone, on top of the limit of each check
+MIN_GAP = timedelta(days=21)
 SEARCHES = 2  # per topic
 # What one topic may cost at most. An estimate: the results are added to the prompt by the API, so
 # their length isn't known beforehand.
@@ -142,7 +143,12 @@ class Funders:
 
     def search_is_due(self, today: date) -> bool:
         last = self.last_search
-        return last is None or (last.year, last.month) != (today.year, today.month)
+        if last is None:
+            return True
+        # A digest sent by hand late in a month must not pay for a second search a few days later.
+        # A month can be skipped this way, but never two.
+        new_month = (last.year, last.month) != (today.year, today.month)
+        return new_month and today - last >= MIN_GAP
 
     def known_hosts(self) -> set[str]:
         links = [p.link for p in PAGES] + [f.link for f in private_funders.FUNDERS]
