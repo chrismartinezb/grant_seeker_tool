@@ -22,6 +22,7 @@ from .scoring import EFFORT, MODEL
 from .usage import Budget, LimitReached
 
 SOURCE = "FUNDACIONES"
+PUBLIC_SOURCE = "WEB PÚBLICA"
 MAX_LENGTH = 32_000  # characters of a page that Claude reads
 MAX_TOKENS = 4000
 MAX_WORKERS = 8
@@ -32,6 +33,7 @@ SHARE_OF_BUDGET = 0.2  # pages that don't fit are read at the next check
 class Page:
     name: str
     link: str
+    public: bool = False  # public money, such as a city's prize, rather than a private funder
 
 
 # Every page here could be opened from GitHub Actions on 2026-12-29. Being on the list doesn't mean
@@ -76,6 +78,14 @@ PAGES = [
     Page(
         "National Geographic Society",
         "https://www.nationalgeographic.org/explore/grants-investments",
+    ),
+    Page("Premio Emprendedoras", "https://www.madridemprende.es/premio-emprendedoras/", public=True),
+    Page("Premio Madrid Impacta", "https://www.madridemprende.es/premio-madrid-impacta/", public=True),
+    Page(
+        "Ministerio de Cultura: videojuego, pódcast y cultura digital",
+        "https://www.cultura.gob.es/cultura/industriasculturales/sc/becas-ayudas-subvenciones/"
+        "videojuego-podcast-culturadigital.html",
+        public=True,
     ),
 ]
 
@@ -124,15 +134,15 @@ def to_call(page: Page, found: Found) -> Call:
     # The date is part of the id, so next year's round of the same grant is a new call.
     key = f"{page.link}\n{' '.join(found.title.casefold().split())}\n{closes or ''}"
     details = [
-        f"Private funder: {page.name}",
+        f"{'Public call' if page.public else 'Private funder'}: {page.name}",
         f"Who can apply: {found.who or 'not stated on the page'}",
         f"Amount: {found.amount or 'not stated on the page'}",
     ]
     if not found.confirmed:
         details.append("The page doesn't clearly say that applications are open now: needs checking.")
     return Call(
-        id=f"web:{hashlib.sha256(key.encode()).hexdigest()[:16]}",
-        source=SOURCE,
+        id=f"{'publicweb' if page.public else 'web'}:{hashlib.sha256(key.encode()).hexdigest()[:16]}",
+        source=PUBLIC_SOURCE if page.public else SOURCE,
         title=f"{page.name}: {found.title}",
         link=page.link,
         deadline=closes.isoformat() if closes else found.deadline or "sin fecha en la web",

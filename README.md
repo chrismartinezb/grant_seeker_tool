@@ -341,7 +341,7 @@ them (`PAGES` in `grant_digest/pages.py`).
 1. Every check downloads each page, which is free, and compares its text with the last time.
 2. Claude reads only the pages that changed and lists the calls that are open, or that open on a date
    the page gives. A call is dropped unless a quote from the page proves that it exists.
-3. Those calls are scored, sent and explained like public ones, with `FUNDACIONES` as their source.
+3. Those calls are scored, sent and explained like public ones, with `FUNDACIONES` as their source, or `WEB PÚBLICA` for the few pages of public prizes and grants (`public=True`).
 
 What each page said is kept in `pages.json`, next to the history. Reading stops at 20% of the spending
 limit, and the pages left are read at the next check, so the first ones may take a few weeks.

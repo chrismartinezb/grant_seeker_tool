@@ -5,7 +5,7 @@ import anthropic
 import httpx2
 import pytest
 
-from grant_digest import official, pages, webpage
+from grant_digest import feedback, official, pages, webpage
 from grant_digest.usage import Budget
 
 TODAY = date(2027, 1, 11)
@@ -119,6 +119,14 @@ def test_failures_are_noted_and_keep_what_was_known(web, tmp_path):
 def test_the_page_is_the_official_text_but_never_all_of_it(web):
     text = official.Reader().read("web:abc", PAGE.link)
     assert text.text == TEXT and not text.whole
+
+
+def test_a_public_page_is_not_shown_as_a_private_funder(web, tmp_path):
+    page = pages.Page("Premio", PAGE.link, public=True)
+    [call] = pages.Watch(tmp_path).check(Claude(found()), Budget(1), [page], TODAY)
+    assert call.source == pages.PUBLIC_SOURCE and "Private" not in call.details
+    assert feedback._kind(call.id) == "pública" and feedback._kind("web:1") == "privada"
+    assert official.Reader().read(call.id, PAGE.link).text == TEXT
 
 
 def test_the_watched_pages_are_public_https_and_unique():
