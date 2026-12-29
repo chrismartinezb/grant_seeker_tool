@@ -7,8 +7,9 @@ from pathlib import Path
 import anthropic
 import requests
 
-from . import bdns, eu, scoring, settings, state, telegram
+from . import bdns, eu, scoring, settings, telegram, timing
 from .models import Call
+from .state import History
 from .usage import Budget, LimitReached, limit_from_env
 
 SOURCES = {
@@ -53,11 +54,18 @@ def soonest_first(call: Call) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="grant_digest", description="Send the weekly grant digest.")
+    parser = argparse.ArgumentParser(
+        prog="grant_digest", description="Check for grants and send what is due."
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the digest instead of sending it"
     )
-    parser.add_argument("--state", type=Path, default=Path("data/seen.json"))
+    parser.add_argument(
+        "--digest", action="store_true", help="send the monthly digest now, even if it isn't due"
+    )
+    parser.add_argument(
+        "--data", type=Path, default=Path("data"), help="folder of the history, which is private"
+    )
     args = parser.parse_args()
 
     if args.dry_run and os.environ.get("GITHUB_ACTIONS"):
@@ -70,25 +78,25 @@ def main() -> None:
     profile = load_profile()
     budget = Budget(limit_from_env())
     client = anthropic.Anthropic()
-    seen, checked_with = state.load(args.state)
+    history = History(args.data)
     today = date.today()
+    monthly = args.digest or timing.digest_is_due(history.last_digest, today)
 
     # From here on, log counts only: titles, scores, reasons and settings must stay private.
     wanted, problems = read_settings(token, chat_id)
     current = settings.fingerprint(token, profile, wanted)
-    # A list from an older version has no fingerprint, and was made with nothing pinned.
-    changed = checked_with != current if checked_with else wanted != settings.Settings()
-    if seen and changed:
+    seen = history.checked_with(current)
+    if history.entries and not seen:
         print("The settings changed: every open call is checked again")
-        problems.append("La búsqueda ha cambiado: puede repetirse alguna convocatoria ya enviada.")
-        seen = set()
+        when = "" if monthly else " Lo que encaje llegará en el próximo resumen mensual."
+        problems.append(f"La búsqueda ha cambiado: se revisa todo de nuevo.{when}")
     try:
         terms = settings.search_terms(client, budget, wanted.looking_for)
     except (LimitReached, anthropic.APIError, ValueError) as error:
         # Searching for the old topics instead would send grants nobody asked for.
         if not args.dry_run:
             problems.append("No se pudo preparar la búsqueda; se reintentará la próxima vez.")
-            telegram.send(token, chat_id, telegram.build_messages([], problems))
+            telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit(f"Could not prepare the search ({type(error).__name__}).")
     profile = settings.merge_profile(profile, wanted)
 
@@ -105,10 +113,10 @@ def main() -> None:
         calls += found
     if failed == len(SOURCES):
         if not args.dry_run:
-            telegram.send(token, chat_id, telegram.build_messages([], problems))
+            telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit("Every source failed.")
 
-    matches, checked, unscored, stopped = [], set(), 0, None
+    checked, unscored, stopped = 0, 0, None
     calls.sort(key=soonest_first)
     for position, call in enumerate(calls):
         try:
@@ -129,23 +137,38 @@ def main() -> None:
         if verdict is None:
             unscored += 1
             continue
-        checked.add(call.id)
-        if verdict.score >= scoring.MIN_SCORE:
-            matches.append((call, verdict))
+        checked += 1
+        history.record(call, verdict, today, current)
     if unscored:
         problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
-    print(f"Scored {len(checked)} calls, {unscored} could not be scored")
+    print(f"Scored {checked} calls, {unscored} could not be scored")
 
+    if not args.dry_run:
+        history.save()  # before sending, so a failed send doesn't pay for the scores again
+
+    due = [
+        entry
+        for entry in history.waiting(current, scoring.MIN_SCORE, today)
+        if monthly or timing.cannot_wait(entry.call, today)
+    ]
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
     footer = f"{describe_search(wanted, terms)}\n{usage}"
-    messages = telegram.build_messages(matches, problems, footer)
+    messages = telegram.build_messages(
+        [(entry.call, entry.verdict) for entry in due], problems, footer, monthly
+    )
     if args.dry_run:
         print("\n\n".join(messages))
         return
-    telegram.send(token, chat_id, messages)
-    # Saved only after sending, so a failed send is repeated next time.
-    state.save(args.state, seen | checked, current)
-    print("Digest sent")
+    if monthly or due or problems:
+        telegram.send(token, chat_id, messages)
+        for entry in due:
+            entry.sent = today.isoformat()
+        if monthly:
+            history.last_digest = today
+        history.save()
+        print("Digest sent" if monthly else "Notice sent")
+    else:
+        print("Nothing that can't wait for the monthly digest")
     if stopped and not checked:
         sys.exit("No call could be scored.")
 

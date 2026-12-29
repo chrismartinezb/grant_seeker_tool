@@ -1,8 +1,8 @@
 # Grant Seeker
 
-Every Monday this tool looks for new grants and subsidies in Spain and the EU, uses Claude to
-judge which ones suit a small climate communication association, and sends the best to a
-Telegram chat with the deadline, the official link and a one-sentence reason in Spanish.
+Every week this tool looks for new grants and subsidies in Spain and the EU and uses Claude to
+judge which ones suit a small climate communication association. Once a month it sends the best to
+a Telegram chat with the deadline, the official link and a one-sentence reason in Spanish.
 
 People make every decision. The tool only finds and explains calls.
 
@@ -14,7 +14,17 @@ People make every decision. The tool only finds and explains calls.
 2. **Filter** with plain rules: closed calls, direct awards and calls that exclude legal
    entities are dropped before any AI is used.
 3. **Score** each remaining call from 0 to 10 against the association's profile.
-4. **Send** calls scoring 6 or more to Telegram, and remember which calls were checked.
+4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
+   not scored again unless the search or the profile changes.
+5. **Send** calls scoring 6 or more to Telegram, each of them once.
+
+### Why check weekly for a monthly digest?
+
+Some calls open and close within a month. In a year of matching BDNS calls (December 2025 to
+December 2026, the 56 with an end date), checking every 30 days would have missed about 14%,
+and every 7 days under 1%. So the first run of each month sends the digest, and the other weekly
+runs stay silent unless a good call closes before the next digest or within a week after it, the
+search changed, or something failed. Deadlines published only as text are sent straight away.
 
 There is no vector database or agent framework: the profile fits in one prompt, and matching a
 call to it is a classification task.
@@ -31,7 +41,7 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 - **Quiénes somos** is added to the saved profile and wins where they differ.
 - **Qué buscamos** replaces the built-in topics. Claude turns it into search words for each portal
   in one small call, and the digest shows them so the team can check.
-- When either changes, open calls are checked again, so some may be sent twice.
+- When either changes, open calls are checked again. Calls already sent are not sent again.
 - To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
   Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
   With no such message pinned, the built-in topics are used.
@@ -45,7 +55,7 @@ to the made-up association in `profile.example.md`. Ten are worth sending. Many 
 lookalikes chosen to be hard: environmental grants for another town, for schools, or for
 irrigation works.
 
-The evaluation uses the same prompt and score threshold as the weekly digest. It reports:
+The evaluation uses the same prompt and score threshold as the digest. It reports:
 
 - **Precision:** of the calls sent, how many were worth sending.
 - **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
@@ -93,15 +103,17 @@ This repository is public, so its code, history, workflow logs and artifacts are
 - Keys, the chat id and the real profile are GitHub encrypted secrets. `.env` is ignored by git.
 - Logs show counts only, never titles, scores or reasons.
 - The pinned message is never logged or stored. It is sent to Claude, like the profile.
-- The stored state holds only public ids of calls already checked, and a keyed fingerprint that
-  shows when the settings changed but not what they say.
+- The digest and its history run in a separate private repository. The workflow refuses to run in
+  a public one. The history doesn't contain the profile or the pinned message, only a keyed
+  fingerprint that shows when they changed.
 - Telegram errors are rewritten, because the bot token is part of the request URL.
-- Workflows have read-only permissions, and actions are pinned to exact commits.
+- Workflows here have read-only permissions. The private one can write only to its own repository,
+  to save the history. Actions are pinned to exact commits.
 
 ## Keeping costs under control
 
-- **Who can spend:** only the weekly schedule and people with write access to this repository can
-  start a run that uses the API key. During a run the bot reads one thing, the pinned message, and
+- **Who can spend:** only the weekly schedule and people with write access to the private repository
+  can start a digest. People with write access here can start the evaluation, if its key is set. During a run the bot reads one thing, the pinned message, and
   only follows it if a group admin (or the person in a private chat) wrote it. Pinning never starts
   a run. A fork doesn't get the secrets.
 - **Limit per run:** a digest stops before it could spend more than $1.00. Change that with a
@@ -125,9 +137,11 @@ python -m grant_digest --dry-run
 python -m pytest
 ```
 
-## Run it every week
+## Run it without your computer
 
-Add these under **Settings > Secrets and variables > Actions**:
+1. Create a **private** repository and copy `deploy/digest.yml` to `.github/workflows/digest.yml`
+   in it. It runs the code on this repository's `main` branch.
+2. In the private repository, add these under **Settings > Secrets and variables > Actions**:
 
 | Secret | What it is |
 |---|---|
@@ -136,13 +150,15 @@ Add these under **Settings > Secrets and variables > Actions**:
 | `TELEGRAM_CHAT_ID` | The chat that receives the digest; add the bot to it first |
 | `ORG_PROFILE` | The association's profile, in the style of `profile.example.md` |
 
-Then start **Weekly digest** once from the Actions tab to test it.
+3. Start **Grant digest** once from its Actions tab. The first run always sends a digest.
+
+The history is saved there as `data/history.csv`, which GitHub shows as a searchable table.
 
 ## Limits
 
 - Scores use the summary data from each portal. Rules found only in the official PDF, such as
   minimum years of existence, are not checked yet, so always read the official text.
-- GitHub pauses scheduled workflows in public repositories after 60 days without activity.
+- A deadline that is extended after a call was checked is not noticed.
 
 ## License
 
