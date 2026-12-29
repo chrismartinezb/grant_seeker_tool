@@ -1,14 +1,18 @@
 """Build the digest and send it through a Telegram bot."""
 
+import time
 from html import escape
 
 import requests
 
+from .guide import Guide, sections
 from .models import Call
 from .private_funders import SOURCE as PRIVATE_SOURCE
 from .scoring import Verdict
 
 MAX_LENGTH = 4096  # Telegram's limit for one message
+PAUSE = 1.0  # seconds between messages; Telegram asks for no more than one a second per chat
+NO_DETAILS = "Esta vez no se pudieron preparar los detalles: consulta el enlace."
 
 
 class TelegramError(RuntimeError):
@@ -34,12 +38,30 @@ def format_private(call: Call, verdict: Verdict) -> str:
     )
 
 
+def with_details(summary: str, guide: Guide | None) -> list[str]:
+    """One block if it fits in a message; otherwise one per section, so none is cut in half."""
+    if not guide:
+        return [f"{summary}\n{NO_DETAILS}"]
+    blocks = [summary]
+    for heading, lines in sections(guide):
+        blocks.append("\n".join([f"<b>{escape(heading)}</b>", *map(escape, lines)]))
+    if guide.apply_link:
+        blocks.append(f'<a href="{escape(guide.apply_link)}">Web para solicitarla</a>')
+    whole = "\n\n".join(blocks)
+    if len(whole) <= MAX_LENGTH:
+        return [whole]
+    # A section is only longer than a message when its text is full of characters to escape.
+    return [part for block in blocks for part in ([block] if len(block) <= MAX_LENGTH else block.split("\n"))]
+
+
 def build_messages(
     matches: list[tuple[Call, Verdict]],
     problems: list[str],
     usage: str = "",
     monthly: bool = True,
+    guides: dict[str, Guide] | None = None,
 ) -> list[str]:
+    guides = guides or {}
     ai_matches = [(c, v) for c, v in matches if c.source != PRIVATE_SOURCE]
     private_matches = [(c, v) for c, v in matches if c.source == PRIVATE_SOURCE]
 
@@ -52,12 +74,15 @@ def build_messages(
     else:
         header = "<b>Aviso de la revisión semanal</b>"
     ranked = sorted(ai_matches, key=lambda m: m[1].score, reverse=True)
-    blocks = [header, *(format_match(c, v) for c, v in ranked)]
+    blocks = [header]
+    for c, v in ranked:
+        blocks += with_details(format_match(c, v), guides.get(c.id))
     if ai_matches:
         blocks.append("Comprueba siempre las bases oficiales antes de solicitar.")
     if private_matches:
         blocks.append(f"<b>Fundaciones y becas privadas: {len(private_matches)}</b>")
-        blocks += [format_private(c, v) for c, v in private_matches]
+        for c, v in private_matches:
+            blocks += with_details(format_private(c, v), guides.get(c.id))
     blocks += [f"⚠️ {escape(p)}" for p in problems]
     if usage:
         blocks.append(f"<i>{escape(usage)}</i>")
@@ -87,7 +112,9 @@ def _request(token: str, method: str, payload: dict) -> dict:
 
 
 def send(token: str, chat_id: str, messages: list[str]) -> None:
-    for message in messages:
+    for position, message in enumerate(messages):
+        if position:
+            time.sleep(PAUSE)
         _request(
             token,
             "sendMessage",

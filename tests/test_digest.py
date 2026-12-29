@@ -5,8 +5,9 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import bdns, eu, private_funders, scoring, telegram, timing
+from grant_digest import bdns, eu, guide, private_funders, scoring, telegram, timing
 from grant_digest.models import Call
+from grant_digest.official import Official
 from grant_digest.scoring import Verdict
 from grant_digest.state import History
 
@@ -306,6 +307,8 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: ("", False))
+    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id: Official("texto"))
+    monkeypatch.setattr(guide, "write", lambda *_: guide.Guide(why=["porque sí"]))
     return path, sent, monkeypatch
 
 
@@ -332,7 +335,7 @@ def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
     path, sent, monkeypatch = run
     on(monkeypatch, 2027, 1, 4)
     cli.main()
-    assert "PRIVATE" in sent[0] and "BDNS" in sent[0]
+    assert "PRIVATE" in sent[0] and "BDNS" in "".join(sent)
     entries = History(path).entries
     assert set(entries) == {"eu:1", "eu:2"} | private_ids()  # the unscored call is retried
     assert (entries["eu:1"].score, entries["eu:1"].reason) == (9, "encaja")

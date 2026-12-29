@@ -129,7 +129,7 @@ def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
     _, sent, monkeypatch = run
     pin(monkeypatch, PIN, allowed=False)
     cli.main()
-    assert "Se ignoró" in sent[0] and "temas por defecto" in sent[0]
+    assert "Se ignoró" in "".join(sent) and "temas por defecto" in "".join(sent)
 
 
 def test_failed_search_words_stop_the_run_and_keep_the_history(run):  # noqa: F811

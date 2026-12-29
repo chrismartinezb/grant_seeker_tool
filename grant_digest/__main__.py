@@ -9,6 +9,7 @@ import requests
 
 from . import bdns, eu, private_funders, scoring, settings, telegram, timing
 from .feedback import Feedback
+from .guide import SHARE_OF_BUDGET, Guides
 from .models import Call
 from .state import History
 from .usage import Budget, LimitReached, limit_from_env
@@ -132,7 +133,8 @@ def main() -> None:
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
-    outcomes, stopped = judge(calls)
+    with budget.holding(SHARE_OF_BUDGET):
+        outcomes, stopped = judge(calls)
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if outcome.status == "scored":
@@ -181,10 +183,24 @@ def main() -> None:
         if monthly
         or (entry.source != private_funders.SOURCE and timing.cannot_wait(entry.call, today))
     ]
+    # Best first and private funders last, in case the limit is reached on the way.
+    due.sort(key=lambda e: (e.source == private_funders.SOURCE, -e.score))
+    guides = Guides(args.data)
+    without = guides.write_missing(
+        client, budget, profile, [e.call for e in due], today, current, wanted.looking_for
+    )
+    print(f"Details: {len(due) - without} of {len(due)} calls to send have them")
+    if not args.dry_run:
+        guides.save()  # before sending, for the same reason as the history
+
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
     footer = "\n".join(filter(None, [describe_search(wanted, terms), team.summary(), usage]))
     messages = telegram.build_messages(
-        [(entry.call, entry.verdict) for entry in due], problems, footer, monthly
+        [(entry.call, entry.verdict) for entry in due],
+        problems,
+        footer,
+        monthly,
+        {entry.id: guide for entry in due if (guide := guides.get(entry.id, current))},
     )
     if args.dry_run:
         print("\n\n".join(messages))
