@@ -41,3 +41,29 @@ def test_a_run_uses_them(run):  # noqa: F811
     assert searches == [profile.read(SAVED)]
     assert judged == [profile.read(SAVED).text]
     assert "PRIVATE-NAME" not in "".join(sent)
+
+
+def test_search_words_survive_a_paste_that_joins_the_lines():
+    saved = profile.read("P\n\nPalabras de búsqueda: narrativas climáticas, pódcast; humor clima")
+    assert saved.words == ("narrativas climáticas", "pódcast", "humor clima")
+
+
+def test_changing_the_words_outside_the_profile_scores_only_the_new_calls(run):  # noqa: F811
+    _, _, monkeypatch = run
+    monkeypatch.setenv("ORG_PROFILE", SAVED)
+    searches, judged = [], []
+
+    def source(today, seen, who):
+        searches.append(who.words)
+        return [c for c in (call(1), call(2))[: len(who.words) - 1] if c.id not in seen]
+
+    monkeypatch.setattr(cli, "SOURCES", {"BDNS": source})
+    monkeypatch.setattr(
+        scoring, "score_call",
+        lambda client, budget, text, c, *_: judged.append(c.id) or scoring.Verdict(score=1, reason="no"),
+    )  # fmt: skip
+    cli.main()
+    monkeypatch.setenv("SEARCH_WORDS", "uno\ndos\ntres\n")
+    cli.main()
+    assert searches[1] == ("uno", "dos", "tres")
+    assert judged == ["eu:1", "eu:2"]

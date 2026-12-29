@@ -281,8 +281,8 @@ call to it is a classification task.
   and calls already sent are not sent again.
 - **Topics and rules:** the profile can say what the association is looking for and give rules of its
   own, such as what share of the costs a grant must pay. They win over the built-in scoring guide.
-- **BDNS search words:** end the profile with `Palabras de búsqueda:` and one search per line, or
-  leave it out to use `KEYWORDS` in `grant_digest/bdns.py`. `FIXED_SEARCHES` and the regions, national
+- **BDNS search words:** end the profile with `Palabras de búsqueda:` and one search per line or
+  between commas, or set them in `SEARCH_WORDS`, which wins and doesn't make old calls be scored again. Leave both out to use `KEYWORDS` in `grant_digest/bdns.py`. `FIXED_SEARCHES` and the regions, national
   and Madrid, are set there too. EU calls are all read, so they need no search words.
 - **Who applies:** a line such as `Tipos de solicitante: asociación, empresa, persona` after the
   description also keeps BDNS calls for small companies and individuals. Without it, only

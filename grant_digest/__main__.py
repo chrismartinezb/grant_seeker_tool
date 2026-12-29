@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -70,6 +71,11 @@ def main() -> None:
         who = profiles.read(secret)
     except ValueError as error:
         sys.exit(f"The profile can't be read: {error}.")
+    # Not part of the fingerprint: new words find more calls, but change no score already given.
+    words = profiles.split_words(os.environ.get("SEARCH_WORDS", ""))
+    if words:
+        who = replace(who, words=words)
+    print(f"BDNS: {len(who.words)} topic searches")
     profile = who.text
     budget = Budget(limit_from_env())
     client = anthropic.Anthropic()

@@ -23,6 +23,12 @@ class Profile:
     applicants: tuple[str, ...] = (bdns.ASSOCIATION,)
 
 
+def split_words(text: str) -> tuple[str, ...]:
+    """One search per line or between commas, as line breaks can get lost when text is pasted."""
+    words = [word.strip(" \t-•*")[:80] for word in re.split(r"[\n,;]", text)]
+    return tuple(word for word in words if word)[:MAX_WORDS]
+
+
 def read(text: str) -> Profile:
     """Take the two sections out. Without them, the whole profile is description."""
     text = unicodedata.normalize("NFC", text)
@@ -33,13 +39,12 @@ def read(text: str) -> Profile:
     for heading, following in zip(headings, [*headings[1:], None]):
         body = text[heading.end() : following.start() if following else None]
         found[heading[1].lower().split()[0]] = body.strip()
-    lines = [line.strip(" \t-•*")[:80] for line in found.get("palabras", "").splitlines()]
     kinds = found.get("tipos", "").lower()
     applicants = tuple(kind for kind in bdns.APPLICANTS if kind in kinds)
     if kinds and not applicants:
         raise ValueError("no known kind of applicant")
     return Profile(
         text[: headings[0].start()].strip(),
-        tuple(line for line in lines if line)[:MAX_WORDS] or tuple(bdns.KEYWORDS),
+        split_words(found.get("palabras", "")) or tuple(bdns.KEYWORDS),
         applicants or (bdns.ASSOCIATION,),
     )
