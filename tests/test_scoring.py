@@ -67,3 +67,23 @@ def test_score_all_handles_fewer_calls_than_workers():
     outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", [], TODAY, max_workers=6)
     assert outcomes == []
     assert stopped is None
+
+
+@pytest.mark.parametrize(
+    "leftover", ["</br>", "”}, ", "'}", "*", "ответ", "\u200b", "}, score adjusted to reflect"]
+)
+def test_text_left_over_after_the_reason_is_dropped(leftover):
+    reason = "Es para centros escolares, no para asociaciones."
+    assert scoring.Verdict(score=1, reason=reason + leftover).reason == reason
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Encaja, p.ej. en I+D (máx. 3.000 €). La sede debe estar en Madrid.",
+        "Según el art. n.º 5, exige “socios locales”. ¿Encaja? Sí.",
+        "Abierto · 30.000 € o 60.000 € (importe fijo)",
+    ],
+)
+def test_normal_reasons_are_left_alone(reason):
+    assert scoring.Verdict(score=1, reason=reason).reason == reason

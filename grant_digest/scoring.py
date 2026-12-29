@@ -1,5 +1,6 @@
 """Ask Claude how well a call fits the association."""
 
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -7,7 +8,7 @@ from datetime import date
 
 import anthropic
 from anthropic.types import ParsedMessage
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .models import Call
 from .usage import Budget, LimitReached
@@ -67,9 +68,20 @@ a likely eligibility problem, name it.
 </association_profile>"""
 
 
+# The model sometimes adds leftovers after its sentence, such as "</br>", "”}," or a word in
+# another alphabet.
+INVISIBLE = re.compile("[\u200b-\u200d\u2060\ufeff]")
+LEFTOVER = re.compile(r"""([.!?])\s*["'”’]?\s*(?:[<{}\[\]*`|\\]|[^\W\d_A-Za-zªºÀ-ɏ]).*""", re.DOTALL)
+
+
 class Verdict(BaseModel):
     score: int = Field(description="Fit from 0 (irrelevant) to 10 (ideal)")
     reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _drop_leftovers(cls, reason: str) -> str:
+        return LEFTOVER.sub(r"\1", INVISIBLE.sub("", reason)).strip()
 
 
 def ask(
