@@ -147,6 +147,9 @@ def main() -> None:
         for funder in private_funders.FUNDERS:
             call, verdict = private_funders.to_entry(funder, today)
             history.record(call, verdict, today, current)
+            entry = history.entries[call.id]
+            if private_funders.due_again(entry.sent, today):
+                entry.sent = ""
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again

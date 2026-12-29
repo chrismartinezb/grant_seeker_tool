@@ -71,7 +71,7 @@ A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
 partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
 scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
-digest, and never shown again that year even if the search changes meanwhile. If the official page
+digest, and not again for about a year, even if the search changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
 180 days ago is not reported as open. This reuses the same history as everything else — there is no second file

@@ -16,7 +16,7 @@ SOURCE = "PRIVADO"
 
 @dataclass(frozen=True)
 class Funder:
-    slug: str  # used to build one id per year, so each funder is remembered once a year
+    slug: str  # used to build the id under which the history remembers the funder
     name: str
     link: str
     amount: str
@@ -120,6 +120,8 @@ FUNDERS: list[Funder] = [
 ]
 
 
+# A little under a year, so the digest of the same month next year includes it again.
+REPEAT_AFTER = timedelta(days=335)
 # A page confirmed open long ago may have closed since.
 TRUSTED_FOR = timedelta(days=180)
 
@@ -135,12 +137,17 @@ def status(funder: Funder, today: date) -> str:
     return "Comprueba las fechas"
 
 
+def due_again(sent: str, today: date) -> bool:
+    """Counted from when it was sent, so a new calendar year alone doesn't repeat the list."""
+    return bool(sent) and today - date.fromisoformat(sent) >= REPEAT_AFTER
+
+
 def to_entry(funder: Funder, today: date) -> tuple[Call, Verdict]:
     deadline = funder.closes or funder.opens or "sin fecha fija"
     if outdated(funder, today):
         deadline = "sin fecha confirmada"
     call = Call(
-        id=f"private:{funder.slug}:{today.year}",
+        id=f"private:{funder.slug}",
         source=SOURCE,
         title=funder.name,
         link=funder.link,
