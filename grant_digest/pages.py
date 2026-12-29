@@ -59,6 +59,7 @@ PAGES = [
         "https://www.journalismfund.eu/environmental-investigative-journalism",
     ),
     Page("Better Politics Foundation", "https://www.betterpolitics.foundation/"),
+    Page("Minor Foundation for Major Challenges", "https://minor-foundation.no/how-to-apply"),
     Page("Bertha Foundation", "https://www.berthafoundation.org/bertha-challenge"),
     Page("Climate Story Fund", "https://climatestoryunit.org/fund/apply/"),
     Page("Perspective Fund", "https://www.perspectivefund.org/documentaries"),
