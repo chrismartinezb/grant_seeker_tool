@@ -93,7 +93,8 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 Optionally, the team can say which grants were good or bad, and why, in a private Google Sheet.
 
 1. After each check, up to 10 new calls scoring 3 or more are added to the sheet. That includes near
-   misses that Telegram doesn't show.
+   misses that Telegram doesn't show. The private funders below are all added too, whatever their score: Claude scores each one
+   once, when it goes in. A column says which are public and which private.
 2. The team picks **sí**, **quizás** or **no** and writes the reason.
 3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
    calls. Nothing is trained.
@@ -112,8 +113,8 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
 partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
-scraping and no AI scoring; Claude only explains how each one suits the association, from the facts
-in that list. Each one is shown once a year, in its own section of the monthly
+scraping, and the digest shows them without a score: Claude only explains how each one suits the
+association, from the facts in that list. Each one is shown once a year, in its own section of the monthly
 digest, and not again for about a year, even if the search changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than

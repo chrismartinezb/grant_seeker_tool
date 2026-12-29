@@ -123,14 +123,18 @@ def main() -> None:
     # never pays for old calls again.
     team = Feedback(args.data)
     team.load()
+    examples = team.prompt()
+
+    def judge(some: list[Call]) -> tuple[list[scoring.Outcome], BaseException | None]:
+        return scoring.score_all(
+            client, budget, profile, some, today, wanted.looking_for, feedback=examples
+        )
 
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
     with budget.holding(SHARE_OF_BUDGET):
-        outcomes, stopped = scoring.score_all(
-            client, budget, profile, calls, today, wanted.looking_for, feedback=team.prompt()
-        )
+        outcomes, stopped = judge(calls)
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if outcome.status == "scored":
@@ -165,7 +169,11 @@ def main() -> None:
 
     if not args.dry_run:
         history.save()  # before sending, so a failed send doesn't pay for the scores again
-        team.add_new([e for e in history.entries.values() if e.settings == current], today)
+        team.add_new(
+            [e for e in history.entries.values() if e.settings == current],
+            today,
+            judge=lambda some: judge(some)[0],
+        )
         team.save()
     problems += team.problems
 
