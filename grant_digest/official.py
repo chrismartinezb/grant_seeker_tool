@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import pypdf
 import requests
 
-from . import bdns, eu, private_funders
+from . import bdns, eu, private_funders, webpage
 
 MAX_LENGTH = 100_000  # characters; later pages are mostly annexes and blank forms
 MAX_PAGES = 150
@@ -179,13 +179,15 @@ class Reader:
             self._eu = found
         return self._eu
 
-    def read(self, call_id: str) -> Official:
+    def read(self, call_id: str, link: str = "") -> Official:
         """Raises RequestException, ValueError or KeyError if the portal can't be read."""
         source, _, number = call_id.partition(":")
         if source == "bdns":
             return from_bdns(number)
         if source == "private":
             return Official(private_funders.facts(call_id))
+        if source == "web":  # the rules are often in another page or a PDF, so it is never whole
+            return Official(webpage.fetch(link)[:MAX_LENGTH], whole=False)
         metadata = self._eu_calls()[call_id]
         dates = ", ".join(d[:10] for d in metadata.get("deadlineDate") or [])
         body = _eu_text(metadata)

@@ -5,7 +5,7 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import bdns, eu, guide, private_funders, scoring, telegram, timing
+from grant_digest import bdns, discover, eu, guide, pages, private_funders, scoring, telegram, timing
 from grant_digest.models import Call
 from grant_digest.official import Official
 from grant_digest.scoring import Verdict
@@ -306,7 +306,10 @@ def run(monkeypatch, tmp_path):
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
-    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id: Official("texto"))
+    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id, link="": Official("texto"))
+    monkeypatch.setattr(pages, "PAGES", [])
+    monkeypatch.setattr(discover, "PAGES", [])
+    monkeypatch.setattr(discover, "TOPICS", [])
     monkeypatch.setattr(guide, "write", lambda *_: guide.Guide(why=["porque sí"]))
     return path, sent, monkeypatch
 

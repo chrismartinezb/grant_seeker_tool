@@ -107,6 +107,12 @@ def _figures(text: str) -> set[str]:
     return {figure.lstrip("0") or "0" for figure in re.findall(r"\d+", joined)}
 
 
+def quoted(quote: str, text: str) -> bool:
+    """Whether the quote is in the text, whatever its spaces and punctuation."""
+    letters = _letters(quote)
+    return len(letters) >= MIN_QUOTE and letters in _letters(text)
+
+
 def proven(fact: Fact, source: str) -> bool:
     """Whether the quote is in the official text and has every figure that the item states."""
     quote = _letters(fact.quote)
@@ -200,7 +206,7 @@ class Guides:
             if self.get(call.id, settings):
                 continue
             try:
-                official = reader.read(call.id)
+                official = reader.read(call.id, call.link)
                 guide = write(client, budget, profile, call, official, today)
             except LimitReached:  # a shorter text may still fit
                 guide = None

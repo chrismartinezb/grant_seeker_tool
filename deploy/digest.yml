@@ -66,6 +66,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ORG_PROFILE: ${{ secrets.ORG_PROFILE }}
           MAX_USD_PER_RUN: ${{ vars.MAX_USD_PER_RUN }} # optional, 2.50 if not set
+          MAX_USD_PER_SEARCH: ${{ vars.MAX_USD_PER_SEARCH }} # optional, 3.00 a month if not set
           FEEDBACK_SHEET_ID: ${{ vars.FEEDBACK_SHEET_ID }}
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: python -m grant_digest --data "$GITHUB_WORKSPACE/private/data" ${{ inputs.digest && '--digest' || '' }}

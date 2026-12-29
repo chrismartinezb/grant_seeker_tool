@@ -38,6 +38,7 @@ flowchart TB
         bdns["BDNS<br/>Spain's subsidies database"]
         eu["EU Funding and Tenders Portal<br/>EU calls and pass-through grants"]
         private["Private funders<br/>hand-checked list"]
+        pages["Private funders' pages<br/>read when they change"]
     end
 
     filter["Rule filters<br/>closed, not eligible, individuals"]
@@ -53,6 +54,7 @@ flowchart TB
     bdns --> filter
     eu --> filter
     filter --> score
+    pages --> score
     score --> history
     private --> history
     history --> due
@@ -134,6 +136,8 @@ any of them here has to be checked there.
 | `editions.py` | Recognises the next edition of a grant that came too late |
 | `feedback.py` | The optional Google Sheet |
 | `private_funders.py` | The hand-checked funder list |
+| `pages.py`, `webpage.py` | Watches private funders' pages for new calls |
+| `discover.py` | Monthly web search that suggests more funders to watch |
 | `telegram.py` | Builds and sends the messages |
 
 `evals/` holds the labelled calls and the judge, and `tests/` runs in CI on every pull request.
@@ -321,14 +325,40 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 
 A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
-partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
-scraping, and the digest shows them without a score: Claude only explains how each one suits the
+partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. The digest shows them without a score: Claude only explains how each one suits the
 association, from the facts in that list. Each one is shown once a year, in its own section of the monthly
 digest, and not again for about a year, even if the profile changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
 claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
 180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
 tracking what has been shown.
+
+### Watching funders' pages
+
+There is no single database of private calls, so the tool watches the pages where funders announce
+them (`PAGES` in `grant_digest/pages.py`).
+
+1. Every check downloads each page, which is free, and compares its text with the last time.
+2. Claude reads only the pages that changed and lists the calls that are open, or that open on a date
+   the page gives. A call is dropped unless a quote from the page proves that it exists.
+3. Those calls are scored, sent and explained like public ones, with `FUNDACIONES` as their source.
+
+What each page said is kept in `pages.json`, next to the history. Reading stops at 20% of the spending
+limit, and the pages left are read at the next check, so the first ones may take a few weeks.
+Some sites block automated visits, so they can't be watched. Pages often don't say whether a call is
+open; the score then says that it needs checking.
+
+### Finding more funders
+
+Once a month, with the digest, Claude searches the web for funders that aren't watched yet
+(`discover.py`). It uses general topics, never the association's profile. A second call, without web
+access, compares each funder's page with the profile and picks up to 8.
+
+They are only suggestions. The digest lists them, and `funders.csv`, next to the history, keeps them.
+Write `sí` in the `watch` column to watch one. A funder already in the file isn't suggested again.
+
+The search has a limit of its own, $3.00 a month, set with `MAX_USD_PER_SEARCH`. It is softer than the
+others: the length of the search results isn't known beforehand, so the last search can pass it.
 
 ## Keeping private data private
 

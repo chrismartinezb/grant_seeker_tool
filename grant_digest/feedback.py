@@ -80,7 +80,7 @@ def _decision(text: str) -> str | None:
 
 
 def _kind(call_id: str) -> str:
-    return "privada" if call_id.startswith("private:") else "pública"
+    return "privada" if call_id.startswith(("private:", "web:")) else "pública"
 
 
 class Sheet:
