@@ -7,11 +7,22 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import feedback, scoring, telegram
+from grant_digest import (
+    discover,
+    feedback,
+    guide,
+    pages,
+    private_funders,
+    rules,
+    scoring,
+    telegram,
+)
 from grant_digest.models import Call
-from grant_digest.scoring import Outcome, Verdict
+from grant_digest.official import Official
+from grant_digest.scoring import Verdict
 from grant_digest.state import Entry, History
 from grant_digest.usage import Budget
+from tests.test_digest import PAYS, reading
 
 TODAY = date(2027, 1, 11)
 
@@ -67,11 +78,6 @@ def entry(n, score=5, title="Ayuda", deadline="2027-06-30", source="UE"):
     return Entry(f"eu:{n}", source, title, "https://example.org", deadline, score, "motivo", "", "", "s")
 
 
-def judge(calls, score=2):
-    """Stands in for the scoring of private funders."""
-    return [Outcome(Verdict(score=score, reason=f"IA: {c.title}"), "scored") for c in calls]
-
-
 def team_with(*answers):
     """Answers given as (id, decision, reason), oldest first."""
     team = feedback.Feedback.__new__(feedback.Feedback)
@@ -92,7 +98,7 @@ def test_nothing_happens_without_a_sheet(monkeypatch, tmp_path):
     monkeypatch.delenv("FEEDBACK_SHEET_ID", raising=False)
     monkeypatch.setattr(requests, "request", lambda *_, **__: pytest.fail("contacted Google"))
     team = load(tmp_path)
-    team.add_new([entry(1)], TODAY, judge)
+    team.add_new([entry(1)], TODAY)
     team.save()
     assert (team.prompt(), team.summary(), team.problems) == ("", "", [])
     assert not list(tmp_path.iterdir())
@@ -100,48 +106,35 @@ def test_nothing_happens_without_a_sheet(monkeypatch, tmp_path):
 
 def test_an_empty_sheet_gets_a_header_and_the_best_open_calls(google, tmp_path):
     team = load(tmp_path)
-    entries = [entry(n, score=3 + n % 4) for n in range(20)]
+    entries = [entry(n, score=3 + n % 3) for n in range(9)]
     entries += [entry(90, score=2), entry(91, deadline="2027-01-01")]
-    team.add_new(entries, TODAY, judge)
+    team.add_new(entries, TODAY)
     assert google.rows[0] == feedback.COLUMNS
     assert len(google.rows) == 1 + feedback.MAX_NEW_ROWS
-    assert [row[5] for row in google.rows[1:]] == ["6"] * 5 + ["5"] * 5
+    assert [row[5] for row in google.rows[1:]] == ["5"] * 3 + ["4"] * 2
     assert not {"eu:90", "eu:91"} & {row[-1] for row in google.rows}
 
 
 OLD_COLUMNS = [name for name in feedback.COLUMNS if name != "Tipo"]
 
 
-def funder(n=1, title="Fundación", sent="2027-01-04"):
-    e = entry(n, 10, title=title, deadline="Continuo", source="PRIVADO")
-    e.id, e.reason, e.sent = f"private:{n}", "Abierto · 1.000 €", sent
+def funder():
+    e = entry(1, deadline="Continuo", source="PRIVADO")
+    e.id = "private:x"
     return e
 
 
-def test_every_private_funder_is_scored_once_and_added_whatever_its_score(google, tmp_path):
-    asked = []
-
-    def counting(calls):
-        asked.extend(calls)
-        return judge(calls, score=1)
-
-    funders = [funder(n, title=f"Fundación {n}") for n in range(7)]  # already sent in Telegram
-    load(tmp_path).add_new([entry(n) for n in range(20)] + funders, TODAY, counting)
-    rows = google.rows[1:]
-    assert [row[1] for row in rows] == ["pública"] * feedback.MAX_NEW_ROWS + ["privada"] * 7
-    assert rows[-1][5:7] == ["1", "IA: Fundación 6"]
-    assert "Abierto · 1.000 €" in asked[0].details
-    assert all(f.sent == "2027-01-04" and f.score == 10 for f in funders)
-
-    load(tmp_path).add_new(funders, TODAY, counting)
-    assert len(asked) == 7 and len(google.rows) == 18
+def test_erasmus_from_the_hand_kept_list_counts_as_public():
+    assert feedback._kind("private:erasmus-ka210") == "pública"
+    assert feedback._kind("private:lush-charity-pot") == feedback._kind("web:1") == "privada"
 
 
-def test_a_funder_that_could_not_be_scored_is_tried_again(google, tmp_path):
-    load(tmp_path).add_new([funder()], TODAY, lambda calls: [Outcome(None, "stopped") for _ in calls])
-    assert not google.rows
-    load(tmp_path).add_new([funder()], TODAY, judge)
-    assert google.rows[-1][-1] == "private:1"
+def test_a_long_reason_is_not_cut_in_the_middle_of_a_sentence(google, tmp_path):
+    long = entry(1)
+    long.reason = "Una frase completa. " * 200
+    load(tmp_path).add_new([long], TODAY)
+    shown = google.rows[1][6]
+    assert len(shown) <= feedback.MAX_SHOWN and shown.endswith("completa.")
 
 
 def test_an_older_sheet_gets_the_new_column_and_keeps_what_the_team_wrote(google, tmp_path):
@@ -150,18 +143,18 @@ def test_an_older_sheet_gets_the_new_column_and_keeps_what_the_team_wrote(google
         ["2027-01-04", "A", "l", "p", "4", "m", "no", "papeleo", "Ana", "eu:1"],
         ["2027-01-04", "B", "l", "p", "3", "m", "", "", "", "eu:2"],
     ]
-    load(tmp_path).add_new([funder()], TODAY, judge)
+    load(tmp_path).add_new([funder()], TODAY)
     assert google.rows[0] == feedback.COLUMNS
     assert google.rows[1] == ["2027-01-04", "pública", "A", "l", "p", "4", "m", "no", "papeleo", "Ana", "eu:1"]
     assert [row[1] for row in google.rows[1:]] == ["pública", "pública", "privada"]
     team = load(tmp_path)
     assert (team.answers["eu:1"].decision, team.answers["eu:1"].reason) == ("no", "papeleo")
-    team.add_new([entry(3)], TODAY, judge)
+    team.add_new([entry(3)], TODAY)
     assert google.rows[0].count("Tipo") == 1
 
 
 def test_titles_from_outside_cannot_run_as_formulas(google, tmp_path):
-    load(tmp_path).add_new([entry(1, title='=IMPORTXML("x")')], TODAY, judge)
+    load(tmp_path).add_new([entry(1, title='=IMPORTXML("x")')], TODAY)
     appended = [r for r in google.requests if r[1].endswith(":append")]
     assert appended and all(r[2]["valueInputOption"] == "RAW" for r in appended)
     assert all(r[2]["insertDataOption"] == "INSERT_ROWS" for r in appended)
@@ -174,20 +167,20 @@ def test_the_team_can_move_and_add_columns(google, tmp_path):
     ]
     team = load(tmp_path)
     assert team.answers["eu:1"].decision == "sí"
-    team.add_new([entry(2, title="Otra")], TODAY, judge)
+    team.add_new([entry(2, title="Otra")], TODAY)
     assert google.rows[-1] == ["eu:2", "", "", "", "pública", "Otra", "2027-01-11"]
 
 
 def test_a_changed_header_is_reported_and_nothing_is_written(google, tmp_path):
     google.rows = [["My own table"], ["x"]]
     team = load(tmp_path)
-    team.add_new([entry(1)], TODAY, judge)
+    team.add_new([entry(1)], TODAY)
     assert team.problems and len(google.rows) == 2
 
 
 def test_rows_that_cannot_be_read_are_counted(google, tmp_path):
     team = load(tmp_path)
-    team.add_new([entry(n) for n in range(4)], TODAY, judge)
+    team.add_new([entry(n) for n in range(4)], TODAY)
     google.answer("eu:0", "no", "mucho papeleo")
     google.answer("eu:1", "ni idea", "x")
     google.answer("eu:2", "sí", "x")
@@ -200,7 +193,7 @@ def test_rows_that_cannot_be_read_are_counted(google, tmp_path):
 
 def test_a_deleted_row_is_forgotten_but_not_added_again(google, tmp_path):
     team = load(tmp_path)
-    team.add_new([entry(1)], TODAY, judge)
+    team.add_new([entry(1)], TODAY)
     google.answer("eu:1", "no", "nunca")
     team = load(tmp_path)
     team.save()
@@ -208,7 +201,7 @@ def test_a_deleted_row_is_forgotten_but_not_added_again(google, tmp_path):
     del google.rows[1]
     team = load(tmp_path)
     assert not team.examples()
-    team.add_new([entry(1)], TODAY, judge)
+    team.add_new([entry(1)], TODAY)
     team.save()
     assert len(google.rows) == 1
     assert "nunca" not in (tmp_path / "feedback.csv").read_text()
@@ -216,7 +209,7 @@ def test_a_deleted_row_is_forgotten_but_not_added_again(google, tmp_path):
 
 def test_the_saved_copy_is_used_when_the_sheet_fails(google, tmp_path, capsys):
     team = load(tmp_path)
-    team.add_new([entry(1)], TODAY, judge)
+    team.add_new([entry(1)], TODAY)
     google.answer("eu:1", "sí", "tema perfecto", who="NOMBRE")
     load(tmp_path).save()
     before = (tmp_path / "feedback.csv").read_text()
@@ -226,7 +219,7 @@ def test_the_saved_copy_is_used_when_the_sheet_fails(google, tmp_path, capsys):
     team = load(tmp_path)
     assert "tema perfecto" in team.prompt()
     assert "últimos comentarios" in team.problems[0]
-    team.add_new([entry(2)], TODAY, judge)
+    team.add_new([entry(2)], TODAY)
     team.save()
     assert (tmp_path / "feedback.csv").read_text() == before
     out = capsys.readouterr().out
@@ -271,7 +264,7 @@ class Client:
     def parse(self, **request):
         self.sent.append(request)
         usage = SimpleNamespace(input_tokens=1, output_tokens=1)
-        return SimpleNamespace(usage=usage, stop_reason="end_turn", parsed_output=Verdict(score=9, reason="ok"))
+        return SimpleNamespace(usage=usage, stop_reason="end_turn", parsed_output=Verdict(score=5, reason="ok"))
 
 
 def test_the_model_sees_the_examples_and_the_budget_counts_them():
@@ -296,6 +289,14 @@ def run(google, monkeypatch, tmp_path):
         scored.append((call.id, shown))
         return Verdict(score=4, reason="cerca")
 
+    monkeypatch.setattr(guide.Reader, "read", lambda self, call_id, link="": Official(PAYS))
+    monkeypatch.setattr(rules, "ask", lambda *_: reading(score=4))
+    monkeypatch.setattr(guide, "write", lambda *_: None)
+    monkeypatch.setattr(pages, "PAGES", [])
+    monkeypatch.setattr(discover, "TOPICS", [])
+    monkeypatch.setattr(discover, "PAGES", [])
+    monkeypatch.setattr(private_funders, "FUNDERS", [])
+
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(tmp_path)])
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ORG_PROFILE", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(name, "x")
@@ -309,9 +310,7 @@ def test_a_comment_reaches_new_calls_and_never_pays_for_old_ones(run, google, tm
     offered, scored, sent = run
     cli.main()
     ids = [row[-1] for row in google.rows[1:]]
-    assert ids[:2] == ["eu:1", "eu:2"]  # near misses, not in Telegram
-    assert "private:lush-charity-pot" in ids
-    assert "TÍTULO" not in sent[0]
+    assert ids == ["eu:1", "eu:2"]
 
     google.answer("eu:1", "no", "demasiado papeleo")
     scored.clear()
@@ -330,7 +329,7 @@ def test_the_digest_goes_out_when_the_sheet_is_broken(run, google, tmp_path):
     _, scored, sent = run
     google.broken = True
     cli.main()
-    assert len(scored) == 2 and len(History(tmp_path).entries) > 2
+    assert len(scored) == 2 and len(History(tmp_path).entries) == 2
     assert "No se pudo leer la hoja" in sent[0]
 
 
@@ -348,14 +347,14 @@ def test_every_way_to_write_maybe_counts(typed):
 
 
 def test_a_rescore_updates_the_ai_columns_and_nothing_else(google, tmp_path):
-    load(tmp_path).add_new([entry(1), entry(2)], TODAY, judge)
+    load(tmp_path).add_new([entry(1), entry(2)], TODAY)
     google.answer("eu:1", "no", "TEMA")
     team = load(tmp_path)
     google.rows[1:] = reversed(google.rows[1:])  # somebody sorts the sheet during the scoring
     before = {row[-1]: list(row) for row in google.rows[1:]}
     rescored = entry(1, score=1)
     rescored.reason = "TEMA: no encaja"
-    team.add_new([rescored, entry(2)], TODAY, judge)
+    team.add_new([rescored, entry(2)], TODAY)
     after = {row[-1]: row for row in google.rows[1:]}
     assert after["eu:1"][5:7] == ["1", "TEMA: no encaja"]
     assert after["eu:1"][:5] + after["eu:1"][7:] == before["eu:1"][:5] + before["eu:1"][7:]
@@ -365,7 +364,7 @@ def test_a_rescore_updates_the_ai_columns_and_nothing_else(google, tmp_path):
 
 def test_a_rescore_works_on_a_sheet_made_before_the_kind_column(google, tmp_path):
     google.rows = [list(OLD_COLUMNS), ["2027-01-04", "A", "l", "2027-06-30", "6", "viejo", "no", "TEMA", "Ana", "eu:1"]]
-    load(tmp_path).add_new([entry(1, score=2), entry(2)], TODAY, judge)
+    load(tmp_path).add_new([entry(1, score=2), entry(2)], TODAY)
     row = next(r for r in google.rows if r[-1] == "eu:1")
     assert google.rows[0] == feedback.COLUMNS
     assert row == ["2027-01-04", "pública", "A", "l", "2027-06-30", "2", "motivo", "no", "TEMA", "Ana", "eu:1"]

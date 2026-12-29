@@ -16,34 +16,40 @@ from .models import Call
 from .usage import Budget, LimitReached
 
 MODEL = "claude-opus-5-6"
-MIN_SCORE = 6  # calls scoring this or more are sent
+MAX_SCORE = 5
+MIN_SCORE = 3  # calls scoring this or more are proposed, and only once their rules were read
+WORTH_READING = 3  # from the summary alone: the official rules of these calls are read (rules.py)
+MAX_UNREAD = 2  # the best score of a call whose official rules haven't been read
 MAX_WORKERS = 6
 EFFORT = "medium"  # set here so that a new default in the API can't change the scores
 # Raise this by one when a source changes what it says about each call (`Call.details`), so that
 # open calls are scored again. Changes to the model, effort or prompt are noticed on their own.
-INPUT_VERSION = 2
+INPUT_VERSION = 3
 
 DISTRICT_RULE = """District grants: when a call requires the applicant's seat to be in one specific
-district, score 0 if the profile names a different district, and 6 if the profile names none at
+district, score 0 if the profile names a different district, and 3 if the profile names none at
 all (say in the reason that the seat must be in that district). If the profile's own district
 matches the call's, judge it by the rules above instead."""
 
-RULES = f"""Score 7-10: calls that fund what the profile says the association is looking for or, if it
+RULES = f"""Score 4-5: calls that fund what the profile says the association is looking for or, if it
 doesn't say, communication, awareness, citizen engagement, media or digital content about climate,
 environment or sustainability. They must be open to the association or to another applicant named in
 the profile. Also general grants for local associations whose stated conditions the profile clearly
 meets, even with no environmental angle.
-Score 0-4: large research consortia (such as Horizon Europe) where the association could at most
+Score 0-2: large research consortia (such as Horizon Europe) where the association could at most
 join as a minor partner.
-Score 0-2: generic social or cultural grants whose stated conditions the profile does not meet;
+Score 0-1: generic social or cultural grants whose stated conditions the profile does not meet;
 prizes and scholarships for individuals, unless the profile names people who can apply and the call
 suits their work; calls limited to schools; infrastructure, pure research, technology, defence or
 health.
+Score 3: good calls with a doubt that the official rules could settle.
 Score 0: calls limited to a country or region the association is not in.
 
 {DISTRICT_RULE}"""
 
 INSTRUCTIONS = """You screen public funding calls for the association described below.
+You only see a summary. The official rules will be read later for calls that score 3 or more, so score
+from 0 to 5 how good the call could be if what the summary doesn't say turns out well.
 Judge whether it could realistically apply, not only whether the topic matches. If the profile
 names other applicants, such as a company or a person, a call open to any of them counts: say in
 the reason which one should apply.
@@ -51,14 +57,15 @@ the reason which one should apply.
 {rules}
 
 The profile may have rules of its own. They win over the scores above. If the call text shows that
-one of them rules the call out, score 0-2 and name the rule. If the text doesn't say, don't assume
-the worst: judge the rest, and name what needs checking.
+one of them rules the call out, score 0 or 1 and name the rule. If the text doesn't say, don't assume
+the worst or lower the score: judge the rest, and name what needs checking. That includes any scale of
+the profile that asks for proof, which applies only once the rules are read.
 
 Don't assume that a European call needs partners. If the text doesn't say whether one applicant can
 apply alone, that needs checking.
 
-Set too_late only when the call would score 6 or more if there were more time, but there is too
-little left, by the profile's own rule if it has one. Then score 3.
+Set too_late only when the call would score 3 or more if there were more time, but there is too
+little left, by the profile's own rule if it has one. Then score 1.
 
 Some deadlines are only given as text, counted from publication. If today's date shows
 the deadline has clearly passed, score 0.
@@ -84,7 +91,11 @@ LEFTOVER = re.compile(r"""([.!?])\s*["'”’]?\s*(?:[<{}\[\]*`|\\]|[^\W\d_A-Za-
 
 def version() -> str:
     """Everything besides the profile that decides a score."""
-    return "\0".join([MODEL, EFFORT, str(INPUT_VERSION), INSTRUCTIONS, RULES])
+    from .rules import (
+        INSTRUCTIONS as READING,  # here because rules.py needs this module
+    )
+
+    return "\0".join([MODEL, EFFORT, str(INPUT_VERSION), INSTRUCTIONS, RULES, READING])
 
 
 def fingerprint(secret: str, profile: str) -> str:
@@ -93,7 +104,7 @@ def fingerprint(secret: str, profile: str) -> str:
 
 
 class Verdict(BaseModel):
-    score: int = Field(description="Fit from 0 (irrelevant) to 10 (ideal)")
+    score: int = Field(description="Fit from 0 (irrelevant) to 5 (ideal)")
     reason: str
     too_late: bool = Field(
         default=False, description="Good for the association, but too little time is left to apply"

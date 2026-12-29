@@ -80,7 +80,7 @@ def run_model(
         if reply.stop_reason != "end_turn" or reply.parsed_output is None:
             return None, cost, took, ""
         verdict = reply.parsed_output
-        return verdict.score >= scoring.MIN_SCORE, cost, took, verdict.reason
+        return verdict.score >= scoring.WORTH_READING, cost, took, verdict.reason
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = list(pool.map(decide, cases * runs))

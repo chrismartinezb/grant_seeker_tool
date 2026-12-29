@@ -42,10 +42,11 @@ flowchart TB
     end
 
     filter["Rule filters<br/>closed, not eligible, individuals"]
-    score["Score 0 to 10<br/>Claude, in parallel"]
+    score["Score the summary, 0 to 5<br/>Claude, in parallel"]
     history[("History<br/>history.csv")]
+    read["Read the official rules<br/>PDFs and portal pages"]
+    rescore["Score again, with quotes<br/>Claude, limits set by code"]
     due{"Due now?"}
-    read["Read official text<br/>PDFs and portal pages"]
     explain["Explain<br/>Claude"]
     check["Quote check<br/>plain code"]
     telegram["Telegram digest"]
@@ -56,13 +57,15 @@ flowchart TB
     filter --> score
     pages --> score
     score --> history
-    private --> history
+    private --> score
+    history -- 3 or more --> read
+    read --> rescore
+    rescore --> history
     history --> due
-    due -- yes --> read
-    read --> explain
+    due -- yes --> explain
     explain --> check
     check --> telegram
-    history -- near misses and matches --> sheet
+    history -- proposals --> sheet
     sheet -- examples for new calls --> score
 ```
 
@@ -125,10 +128,11 @@ any of them here has to be checked there.
 | Module in `grant_digest/` | Responsibility |
 |---|---|
 | `__main__.py` | Runs one check from collection to sending |
-| `profile.py` | Search words and applicant types read from the profile |
+| `profile.py` | Search settings and free filters read from the profile |
 | `bdns.py`, `eu.py` | Portal clients, with retries and paging |
 | `prefilter.py` | Title rules that drop calls before scoring |
-| `scoring.py` | Prompt, concurrent scoring and fingerprint |
+| `scoring.py` | First score, from the summary, and fingerprint |
+| `rules.py` | Second score, from the official rules, with proof |
 | `official.py` | Reads the full official text of a call |
 | `guide.py` | Writes the details and verifies the quotes |
 | `usage.py` | Prices and the spending limit |
@@ -150,7 +154,8 @@ lookalikes chosen to be hard: environmental grants for another town, for schools
 works, for a different city district, or large research consortia the association could only join
 as a minor partner.
 
-The evaluation uses the same prompt and score threshold as the digest. It reports:
+The evaluation covers the first score, from the summary: "sent" below means that its official rules
+would be read. The second score has no evaluation yet. It reports:
 
 - **Precision:** of the calls sent, how many were worth sending.
 - **Recall:** of the calls worth sending, how many were sent. A missed grant costs more than an
@@ -210,7 +215,7 @@ python -m evals.judge reasons.csv
 
 It also runs from the Actions tab as **Evaluate the model**.
 
-**Measured before the latest change:** these results come from before Claude was sent the official
+**Measured before the latest changes:** these results come from the earlier scale of 0 to 10, and from before Claude was sent the official
 EU descriptions, told to use only the supplied text and set to medium effort for every model. The
 EU calls in the evaluation set have no description yet, so it can't show whether that helps.
 
@@ -231,27 +236,47 @@ Claude model may agree with labels drafted by Claude more than a person would.
 2. **Filter** with plain rules: closed calls, direct awards, calls that exclude legal entities
    and calls whose title shows they are scholarships or internships are dropped before any AI is
    used. So are pass-through grants whose title names only companies (`prefilter.py`).
-3. **Score** each remaining call from 0 to 10 against the association's profile. For EU calls,
-   Claude also reads the first 3,000 characters of the official description. A general grant
-   for local associations can score well even with no environmental angle; a grant limited to one
-   city district scores 0 if the profile names a different district (6, with that reason, if the
-   profile names none); a large research consortium is capped at 4; a call limited to a country
-   the association isn't in scores 0. If the team has left comments in the optional feedback sheet,
-   Claude sees some of them as examples (see below).
+3. **Score the summary** of each remaining call, from 0 to 5: how good it could be if what the
+   summary doesn't say turns out well. For EU calls, Claude also reads the first 3,000 characters of the
+   official description. A grant limited to one city district scores 0 if the profile names a
+   different one; a large research consortium is capped at 2; a call limited to a country the
+   association isn't in scores 0. If the team has left comments in the optional feedback sheet, Claude
+   sees some of them as examples (see below).
+   **Read the official rules** of the calls that scored 3 or more, and score them again (see below).
 4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
    not scored again unless the profile, the model, the prompt or what each portal supplies changes.
 5. **Explain** the calls about to be sent, and only those (see below).
-6. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
-   funders that aren't searched for (see below).
+6. **Send** calls scoring 3 or more to Telegram, each of them once, and at most 5 for each week. The
+   next best ones wait for the next check.
 
 Scoring runs on up to 6 calls at once. If the per-run spending limit is hit while several are in
 flight, a call waits for one of the others to finish — which may free up its reserved share of the
 budget — and tries again, rather than giving up just because they overlapped.
 
+### Why each call can be scored twice
+
+A summary rarely says what share of the costs is paid, or when, and that often matters more than the
+topic. Reading every call's rules would cost far too much, so the first score only picks which to
+read, up to 15 a run, best first (`rules.py`).
+
+Claude then has to quote the rules for each fact: the share paid, any advance, whether the
+applicant's own work can be paid, minimum age, partners and amount. It checks every applicant in the
+profile and names the project the grant would pay for. Code checks the quotes and caps the score:
+
+| What was found | Highest score |
+|---|---|
+| Everything is met, and it fits a project | 5 |
+| One doubt that can be settled by asking | 3 |
+| No proof of the share paid, no project that fits, or several doubts | 2 |
+| Rules not read yet | 2 |
+| A fixed rule of the profile is broken, with a quote, or nobody can apply | 1 |
+
+So nothing is proposed before its rules are read. The monthly digest names calls with a good topic
+that stayed at 2. Reading one call costs about $0.10 to $0.20 (an estimate, not measured yet).
+
 ### How the details of a grant are written
 
-Scoring uses each portal's summary, which rarely says how to apply. So for each call about to be
-sent, the tool reads the full official text: the PDFs and bulletin extract on BDNS, or the EU
+For each call about to be sent, the tool reads the full official text: the PDFs and bulletin extract on BDNS, or the EU
 portal's page and the call document it links to (`official.py`). Claude then writes the details from it (`guide.py`).
 
 - **Every fact needs proof.** Conditions, amounts, closing time, steps and documents must each come
@@ -262,7 +287,7 @@ portal's page and the call document it links to (`official.py`). Claude then wri
   If a file is missing or couldn't be read, such as a scan, or the text passed 100,000 characters, the message says so.
 - **Advice is separate.** Why it fits, what to watch out for and what to do next compare the call with
   the profile. They are Claude's suggestions, and aren't checked against quotes.
-- **Cost:** up to about $0.20 for a long PDF (an estimate, not measured yet). Scoring leaves 30% of the
+- **Cost:** up to about $0.20 for a long PDF (an estimate, not measured yet). Scoring leaves 20% of the
   spending limit for this. If the money runs out, the grant is still sent, without details. They are
   saved in `guides.json` next to the history, so a failed send doesn't pay twice.
 
@@ -288,6 +313,8 @@ call to it is a classification task.
 - **BDNS search words:** end the profile with `Palabras de búsqueda:` and one search per line or
   between commas, or set them in `SEARCH_WORDS`, which wins and doesn't make old calls be scored again. Leave both out to use `KEYWORDS` in `grant_digest/bdns.py`. `FIXED_SEARCHES` and the regions, national
   and Madrid, are set there too. EU calls are all read, so they need no search words.
+- **Free filters:** a line such as `Descartar si el título dice: fiestas patronales, becas` rules out calls
+  by their title, and `Importe mínimo: 3000` those whose whole budget is smaller. Neither uses AI.
 - **Who applies:** a line such as `Tipos de solicitante: asociación, empresa, persona` after the
   description also keeps BDNS calls for small companies and individuals. Without it, only
   associations.
@@ -303,14 +330,13 @@ sent straight away, whatever its score. Titles can repeat between towns, so chec
 
 Optionally, the team can say which grants were good or bad, and why, in a private Google Sheet.
 
-1. After each check, up to 10 new calls scoring 3 or more are added to the sheet. That includes near
-   misses that Telegram doesn't show. The private funders below are all added too, whatever their score: Claude scores each one
-   once, when it goes in. A column says which are public and which private.
+1. After each check, up to 5 new calls scoring 3 or more are added to the sheet. A column says which are
+   public and which private.
 2. The team picks **sí**, **quizás** or **no** and writes the reason.
 3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
    calls. Nothing is trained.
 
-- **After a re-score**, the score and reason of the calls already in the sheet are updated. The team's own columns are never
+- **After a re-score**, the score, reason, deadline and type of the calls already in the sheet are updated. The team's own columns are never
   touched.
 - **Cost:** a comment only affects calls that haven't been scored yet. The examples are limited to
   4,000 characters, about half a cent per call, and count towards the spending limit.
@@ -325,13 +351,11 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 
 A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
 Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
-partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. The digest shows them without a score: Claude only explains how each one suits the
-association, from the facts in that list. Each one is shown once a year, in its own section of the monthly
-digest, and not again for about a year, even if the profile changes meanwhile. If the official page
-didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
-claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
-180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
-tracking what has been shown.
+partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. They are scored like
+any other call, with the facts in that list as their official rules. One that was sent is scored and can
+be sent again about a year later. If the official page didn't confirm that it is open, or was checked more
+than 180 days ago, it says "Comprueba las fechas" (check the dates). To have a funder scored again,
+update its facts and its `checked` date.
 
 ### Watching funders' pages
 

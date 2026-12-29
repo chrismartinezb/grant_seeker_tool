@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from .models import Call
-from .scoring import Verdict
+from .scoring import MAX_UNREAD, Verdict
 
 FORMULA = ("=", "+", "-", "@", "\t")  # a spreadsheet would run a title that starts like this
 
@@ -27,6 +27,8 @@ class Entry:
     checked: str  # ISO date
     sent: str  # ISO date, or empty
     settings: str  # fingerprint of the profile, search, model and prompt it was scored with
+    promise: int = 0  # what the summary alone scored; decides whose official rules are read
+    rules_read: str = ""  # ISO date the official rules were read, or empty
     too_late: str = ""  # "yes" if it was good but there was no time, to watch for the next edition
 
     @property
@@ -52,7 +54,8 @@ class History:
         if self._calls.exists():
             with self._calls.open(encoding="utf-8", newline="") as file:
                 for row in csv.DictReader(file):
-                    entry = Entry(**(row | {"score": int(row["score"])}))
+                    numbers = {"score": int(row["score"]), "promise": int(row.get("promise") or 0)}
+                    entry = Entry(**(row | numbers))
                     self.entries[entry.id] = entry
         if self._digest.exists():
             self.last_digest = date.fromisoformat(self._digest.read_text(encoding="utf-8").strip())
@@ -61,18 +64,20 @@ class History:
         return {e.id for e in self.entries.values() if e.settings == settings}
 
     def record(self, call: Call, verdict: Verdict, today: date, settings: str) -> None:
+        """Save what the summary scored. It can't be proposed until its official rules are read."""
         before = self.entries.get(call.id)
         self.entries[call.id] = Entry(
             call.id, call.source, call.title, call.link, call.deadline,
-            verdict.score, verdict.reason,
+            min(verdict.score, MAX_UNREAD), verdict.reason,
             checked=today.isoformat(),
             sent=before.sent if before else "",  # a new search doesn't send a call twice
             settings=settings,
+            promise=0 if verdict.too_late else verdict.score,
             too_late="yes" if verdict.too_late else "",
         )  # fmt: skip
 
     def waiting(self, settings: str, minimum: int, today: date) -> list[Entry]:
-        """Good calls found with the current search, not sent yet and not known to be closed."""
+        """Calls found with the current search, not sent yet and not known to be closed."""
         return [
             e
             for e in self.entries.values()

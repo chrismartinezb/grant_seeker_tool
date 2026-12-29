@@ -4,7 +4,13 @@ from grant_digest import __main__ as cli
 from grant_digest import editions, scoring
 from grant_digest.scoring import Verdict
 from grant_digest.state import History
-from tests.test_digest import TODAY, call, on, only, run  # noqa: F401  (run is a fixture)
+from tests.test_digest import (  # noqa: F401  (run is a fixture)
+    TODAY,
+    call,
+    on,
+    only,
+    run,
+)
 
 
 @pytest.mark.parametrize(

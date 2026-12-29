@@ -184,6 +184,7 @@ def to_call(number: str, detail: dict) -> Call:
         title=(detail.get("descripcion") or "").strip(),
         link=PUBLIC_PAGE.format(number),
         deadline=end.isoformat() if end else text_end,
+        budget=detail.get("presupuestoTotal") or None,
         details="\n".join(
             [
                 f"Funding body: {body.get('nivel3') or body.get('nivel2') or ''}",

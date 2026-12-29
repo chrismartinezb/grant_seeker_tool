@@ -6,7 +6,15 @@ import pytest
 import requests
 
 from grant_digest import __main__ as cli
-from grant_digest import bdns, guide, official, private_funders, scoring, telegram, usage
+from grant_digest import (
+    bdns,
+    guide,
+    official,
+    private_funders,
+    scoring,
+    telegram,
+    usage,
+)
 from grant_digest.guide import Draft, Fact, Guide
 from grant_digest.official import Official
 from grant_digest.scoring import Verdict
@@ -104,7 +112,7 @@ def test_details_are_sent_saved_and_paid_for_once(run):  # noqa: F811
         broken.setattr(telegram, "send", fail)
         with pytest.raises(telegram.TelegramError):
             cli.main()
-    assert written[0] == "eu:1"  # scored calls before private funders
+    assert written[0] == "eu:1"
     assert "habla de clima" in json.loads((path / "guides.json").read_text())["eu:1"]["guide"]["why"]
     count = len(written)
     cli.main()
@@ -140,7 +148,7 @@ def test_long_details_are_split_between_sections():
     lines = ["<&" * 120] * 8
     long = Guide(who=lines[:5], how=lines[:6], documents=lines, next_steps=lines[:4])
     messages = telegram.build_messages(
-        [(call(1), Verdict(score=8, reason="r"))], [], guides={"eu:1": long}
+        [(call(1), Verdict(score=5, reason="r"))], [], guides={"eu:1": long}
     )
     assert len(messages) > 1
     assert all(len(m) <= telegram.MAX_LENGTH for m in messages)

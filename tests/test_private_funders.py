@@ -1,7 +1,8 @@
 from datetime import date
 
+import pytest
+
 from grant_digest import private_funders as pf
-from grant_digest import scoring
 
 
 def make_funder(**overrides):
@@ -26,37 +27,51 @@ def test_status_depends_only_on_confirmation():
     assert pf.status(make_funder(confirmed_open=False), today) == "Comprueba las fechas"
 
 
-def test_a_passed_deadline_is_not_shown_again():
-    funder = make_funder(closes="18 de febrero de 2027", until="2027-02-18")
-    on_the_day, open_verdict = pf.to_entry(funder, date(2027, 2, 18))
-    assert on_the_day.deadline == "18 de febrero de 2027"
-    assert open_verdict.reason.startswith("Abierto")
-    later, verdict = pf.to_entry(funder, date(2027, 2, 19))
+@pytest.fixture
+def listed(monkeypatch):
+    def add(**overrides):
+        funder = make_funder(**overrides)
+        monkeypatch.setattr(pf, "FUNDERS", [funder])
+        return funder
+
+    return add
+
+
+def test_a_passed_deadline_is_not_shown_again(listed):
+    funder = listed(closes="18 de febrero de 2027", until="2027-02-18")
+    on_the_day = pf.to_call(funder, date(2027, 2, 18))
+    assert on_the_day.deadline == "2027-02-18" and on_the_day.details.startswith("Abierto")
+    later = pf.to_call(funder, date(2027, 2, 19))
     assert later.deadline == "sin fecha confirmada"
-    assert verdict.reason.startswith("Comprueba las fechas")
+    assert later.details.startswith("Comprueba las fechas")
+
+
+def test_the_day_it_opens_is_not_given_as_the_deadline(listed):
+    funder = listed(closes="Cerrado hasta el 1 de enero de 2027", until="2026-12-31")
+    assert pf.to_call(funder, date(2026, 12, 29)).deadline.startswith("Cerrado hasta")
 
 
 def test_an_old_check_is_not_trusted_as_open():
     assert pf.status(make_funder(checked="2026-12-29"), date(2028, 1, 3)) == "Comprueba las fechas"
 
 
-def test_to_entry_clears_the_scoring_threshold():
-    call, verdict = pf.to_entry(make_funder(), date(2027, 3, 1))
-    assert call.id == "private:x"
-    assert call.source == pf.SOURCE
-    assert verdict.score >= scoring.MIN_SCORE
+def test_a_funder_is_scored_again_only_after_a_change(listed, tmp_path):
+    from grant_digest.scoring import Verdict
+    from grant_digest.state import History
+
+    listed()
+    history, today = History(tmp_path), date(2027, 1, 4)
+    [call] = pf.to_score(history.entries, "s", today)
+    assert (call.id, call.source, call.deadline) == ("private:x", pf.SOURCE, "Continuo")
+    history.record(call, Verdict(score=4, reason="r"), today, "s")
+    assert pf.to_score(history.entries, "s", today) == []
+    assert pf.to_score(history.entries, "other", today)
+    listed(checked="2027-01-05")  # somebody checked its page again
+    assert pf.to_score(history.entries, "s", today)
 
 
-def test_to_entry_omits_blank_fields_from_the_reason():
-    call, verdict = pf.to_entry(make_funder(amount="", who=""), date(2027, 1, 1))
-    assert verdict.reason == "Abierto"
-
-
-def test_to_entry_falls_back_from_closes_to_opens_to_a_placeholder():
-    with_opens = pf.to_entry(make_funder(opens="Continuo", closes=""), date(2027, 1, 1))[0]
-    assert with_opens.deadline == "Continuo"
-    with_neither = pf.to_entry(make_funder(opens="", closes=""), date(2027, 1, 1))[0]
-    assert with_neither.deadline == "sin fecha fija"
+def test_public_money_in_the_list_is_not_called_private(listed):
+    assert pf.to_call(listed(public=True), date(2027, 1, 1)).source == pf.PUBLIC_SOURCE
 
 
 def test_a_funder_is_due_again_after_about_a_year_not_at_new_year():
