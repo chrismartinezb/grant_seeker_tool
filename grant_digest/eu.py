@@ -1,6 +1,7 @@
 """EU Funding & Tenders Portal."""
 
 import json
+import re
 import time
 from datetime import date
 
@@ -20,6 +21,20 @@ SEARCH_TEXT = "climate communication awareness citizens engagement"
 MAX_PAGES = 3
 PAGE_SIZE = 100
 
+# Horizon Europe topics are almost always large research consortia the association could only
+# join as a minor partner. Set to False to see them again.
+DROP_HORIZON = True
+
+# A separate search for small grants that EU-funded projects pass on themselves (type "8"),
+# rather than the Commission's own calls (type "1"). "***" matches everything, since there is
+# no topic text to search on.
+PASS_THROUGH_TYPE = "8"
+PASS_THROUGH_TEXT = "***"
+MAX_SAFETY_PAGES = 10  # there is no real page cap; this only guards against a runaway loop
+
+HTML_TAG = re.compile(r"<[^>]+>")
+DETAIL_LENGTH = 1500
+
 PROGRAMMES = {
     "43108390": "Horizon Europe",
     "43152860": "Digital Europe",
@@ -32,17 +47,17 @@ PROGRAMMES = {
 }
 
 
-def search(text: str) -> list[dict]:
+def _search(type_code: str, text: str, max_pages: int) -> list[dict]:
     query = {
         "bool": {
             "must": [
-                {"terms": {"type": ["1"]}},  # grant topics
+                {"terms": {"type": [type_code]}},
                 {"terms": {"status": ["31094501", "31094502"]}},  # forthcoming, open
             ]
         }
     }
     results: list[dict] = []
-    for page in range(1, MAX_PAGES + 1):
+    for page in range(1, max_pages + 1):
         response = requests.post(
             SEARCH_URL,
             params={
@@ -60,10 +75,14 @@ def search(text: str) -> list[dict]:
         response.raise_for_status()
         batch = response.json().get("results", [])
         results += batch
-        if len(batch) < PAGE_SIZE:
+        if len(batch) < PAGE_SIZE:  # the last page, or an empty one
             break
         time.sleep(0.3)
     return results
+
+
+def search(text: str) -> list[dict]:
+    return _search("1", text, MAX_PAGES)  # "1" is grant topics
 
 
 def _first(metadata: dict, key: str) -> str:
@@ -94,6 +113,8 @@ def to_call(result: dict, today: date) -> Call | None:
     deadline = next_deadline(metadata, today)
     if not identifier or not deadline:
         return None
+    if DROP_HORIZON and "HORIZON" in _first(metadata, "typesOfAction").upper():
+        return None
     title = _first(metadata, "title")
     if title in ("", identifier):  # some topics only repeat their identifier
         title = _first(metadata, "callTitle") or identifier
@@ -119,6 +140,48 @@ def fetch_open_calls(today: date, seen: set[str], text: str) -> list[Call]:
     calls: dict[str, Call] = {}
     for result in search(text):
         call = to_call(result, today)
+        if call and call.id not in seen:
+            calls.setdefault(call.id, call)
+    return list(calls.values())
+
+
+def _plain_text(metadata: dict, key: str) -> str:
+    without_tags = HTML_TAG.sub(" ", _first(metadata, key))
+    return " ".join(without_tags.split())[:DETAIL_LENGTH]
+
+
+def search_pass_through() -> list[dict]:
+    return _search(PASS_THROUGH_TYPE, PASS_THROUGH_TEXT, MAX_SAFETY_PAGES)
+
+
+def to_pass_through_call(result: dict, today: date) -> Call | None:
+    metadata = result.get("metadata") or {}
+    reference = _first(metadata, "REFERENCE")  # identifier is shared by several calls
+    deadline = next_deadline(metadata, today)
+    if not reference or not deadline:
+        return None
+    return Call(
+        id=f"eu:{reference}",
+        source=SOURCE,
+        title=_first(metadata, "callTitle") or reference,
+        link=result.get("url") or _first(metadata, "url"),
+        deadline=deadline,
+        details="\n".join(
+            [
+                f"Budget (EUR): {_first(metadata, 'budget') or 'unknown'}",
+                f"Description: {_plain_text(metadata, 'description')}",
+                f"Who can apply: {_plain_text(metadata, 'beneficiaryAdministration')}",
+                f"Destination: {_plain_text(metadata, 'destinationDetails')}",
+                f"Further information: {_plain_text(metadata, 'furtherInformation')}",
+            ]
+        ),
+    )
+
+
+def fetch_pass_through_grants(today: date, seen: set[str]) -> list[Call]:
+    calls: dict[str, Call] = {}
+    for result in search_pass_through():
+        call = to_pass_through_call(result, today)
         if call and call.id not in seen:
             calls.setdefault(call.id, call)
     return list(calls.values())

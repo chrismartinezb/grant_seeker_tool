@@ -4,9 +4,10 @@ import pytest
 
 from grant_digest import __main__ as cli
 from grant_digest import scoring, settings, telegram, usage
+from grant_digest import private_funders
 from grant_digest.settings import Settings
 from grant_digest.state import History
-from tests.test_digest import TODAY, call, run  # noqa: F401  (run is a fixture)
+from tests.test_digest import TODAY, call, on, only, run  # noqa: F401  (run is a fixture)
 
 PIN = "Quiénes somos: PRIVATE-ABOUT\nQué buscamos:\n- podcasts\n- PRIVATE-TOPIC"
 TERMS = settings.SearchTerms(bdns=["podcast ambiental"], eu="podcast youth")
@@ -70,6 +71,23 @@ def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
     assert "ha cambiado" not in sent[0]
     assert "PRIVATE" not in capsys.readouterr().out
     assert "PRIVATE-TOPIC" not in (path / "history.csv").read_text()
+
+
+def test_private_funders_are_not_resent_after_a_settings_change(run):  # noqa: F811
+    path, sent, monkeypatch = run
+    only(monkeypatch)  # a healthy source with no AI matches, to isolate the private section
+    on(monkeypatch, 2027, 1, 4)
+    cli.main()
+    assert "Fundaciones y becas privadas" in sent[0]
+    sent.clear()
+
+    pin(monkeypatch, PIN)
+    on(monkeypatch, 2027, 2, 1)  # next month's digest, with the search now changed
+    cli.main()
+    assert "ha cambiado" in sent[0]  # the AI side is checked again...
+    assert "Fundaciones y becas privadas" not in sent[0]  # ...but the funders aren't shown twice
+    ids = {f"private:{f.slug}:2027" for f in private_funders.FUNDERS}
+    assert all(History(path).entries[i].sent for i in ids)
 
 
 def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811

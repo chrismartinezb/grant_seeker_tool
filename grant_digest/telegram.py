@@ -5,6 +5,7 @@ from html import escape
 import requests
 
 from .models import Call
+from .private_funders import SOURCE as PRIVATE_SOURCE
 from .scoring import Verdict
 
 MAX_LENGTH = 4096  # Telegram's limit for one message
@@ -23,24 +24,40 @@ def format_match(call: Call, verdict: Verdict) -> str:
     )
 
 
+def format_private(call: Call, verdict: Verdict) -> str:
+    """Private funders aren't scored by the AI, so no score is shown."""
+    return (
+        f"<b>{escape(call.title[:300])}</b>\n"
+        f'<a href="{escape(call.link)}">{escape(call.link)}</a>\n'
+        f"Plazo: {escape(call.deadline[:200])}\n"
+        f"{escape(verdict.reason[:500])}"
+    )
+
+
 def build_messages(
     matches: list[tuple[Call, Verdict]],
     problems: list[str],
     usage: str = "",
     monthly: bool = True,
 ) -> list[str]:
-    if monthly and matches:
-        header = f"<b>Resumen del mes: {len(matches)} convocatorias nuevas</b>"
+    ai_matches = [(c, v) for c, v in matches if c.source != PRIVATE_SOURCE]
+    private_matches = [(c, v) for c, v in matches if c.source == PRIVATE_SOURCE]
+
+    if monthly and ai_matches:
+        header = f"<b>Resumen del mes: {len(ai_matches)} convocatorias nuevas</b>"
     elif monthly:
         header = "<b>Resumen del mes: no hay convocatorias nuevas que encajen.</b>"
-    elif matches:
-        header = f"<b>No esperan al resumen mensual: {len(matches)} convocatorias</b>"
+    elif ai_matches:
+        header = f"<b>No esperan al resumen mensual: {len(ai_matches)} convocatorias</b>"
     else:
         header = "<b>Aviso de la revisión semanal</b>"
-    ranked = sorted(matches, key=lambda m: m[1].score, reverse=True)
+    ranked = sorted(ai_matches, key=lambda m: m[1].score, reverse=True)
     blocks = [header, *(format_match(c, v) for c, v in ranked)]
-    if matches:
+    if ai_matches:
         blocks.append("Comprueba siempre las bases oficiales antes de solicitar.")
+    if private_matches:
+        blocks.append(f"<b>Fundaciones y becas privadas: {len(private_matches)}</b>")
+        blocks += [format_private(c, v) for c, v in private_matches]
     blocks += [f"⚠️ {escape(p)}" for p in problems]
     if usage:
         blocks.append(f"<i>{escape(usage)}</i>")

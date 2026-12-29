@@ -8,15 +8,28 @@ People make every decision. The tool only finds and explains calls.
 
 ## How it works
 
-1. **Collect** from two official public sources: Spain's national subsidies database
-   ([BDNS](https://www.infosubvenciones.es)) and the
-   [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/).
+1. **Collect** from three official public searches: Spain's national subsidies database
+   ([BDNS](https://www.infosubvenciones.es)), the EU's own calls, and the small grants that
+   EU-funded projects pass on themselves (the "type 8" search in
+   [the EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/)).
+   A handful of Madrid associations-and-volunteering searches run on BDNS every time, even when
+   the search has been changed from Telegram. Horizon Europe calls are dropped before scoring,
+   since the association could only ever join one as a minor partner (`eu.DROP_HORIZON`).
 2. **Filter** with plain rules: closed calls, direct awards and calls that exclude legal
    entities are dropped before any AI is used.
-3. **Score** each remaining call from 0 to 10 against the association's profile.
+3. **Score** each remaining call from 0 to 10 against the association's profile. A general grant
+   for local associations can score well even with no environmental angle; a grant limited to one
+   city district scores 0 if the profile names a different district (6, with that reason, if the
+   profile names none); a large research consortium is capped at 4; a call limited to a country
+   the association isn't in scores 0.
 4. **Remember** each call checked: the date, score, reason, deadline and when it was sent. It is
    not scored again unless the search or the profile changes.
-5. **Send** calls scoring 6 or more to Telegram, each of them once.
+5. **Send** calls scoring 6 or more to Telegram, each of them once, plus a short list of private
+   funders that aren't searched for (see below).
+
+Scoring runs on up to 6 calls at once. If the per-run spending limit is hit while several are in
+flight, a call waits for one of the others to finish — which may free up its reserved share of the
+budget — and tries again, rather than giving up just because they overlapped.
 
 ### Why check weekly for a monthly digest?
 
@@ -46,14 +59,27 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
   Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
   With no such message pinned, the built-in topics are used.
 - It applies at the next run because there is no server listening. The regions searched, national
-  and Madrid, are still set in `bdns.py`.
+  and Madrid, are still set in `bdns.py`. The fixed associations-and-volunteering searches
+  (`bdns.FIXED_SEARCHES`) run no matter what is pinned.
+
+## Private funders
+
+A short, hand-checked list in `grant_digest/private_funders.py` — Lush Charity Pot, Guerrilla
+Foundation, The Pollination Project, Patagonia, EU Solidarity Projects, Erasmus+ small-scale
+partnerships and Journalismfund's Sustainable Media for Democracy fund, to start. There is no
+scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
+digest, and never shown again that year even if the search changes meanwhile. If the official page
+didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
+claiming it is open. This reuses the same history as everything else — there is no second file
+tracking what has been shown.
 
 ## Does the model choose well?
 
-`evals/calls.jsonl` holds 42 real calls from both portals, each labelled as worth sending or not
-to the made-up association in `profile.example.md`. Ten are worth sending. Many of the others are
-lookalikes chosen to be hard: environmental grants for another town, for schools, or for
-irrigation works.
+`evals/calls.jsonl` holds 44 real calls from both portals, each labelled as worth sending or not
+to the made-up association in `profile.example.md`. Six are worth sending. Many of the others are
+lookalikes chosen to be hard: environmental grants for another town, for schools, for irrigation
+works, for a different city district, or large research consortia the association could only join
+as a minor partner.
 
 The evaluation uses the same prompt and score threshold as the digest. It reports:
 
