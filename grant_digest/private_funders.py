@@ -142,6 +142,15 @@ def due_again(sent: str, today: date) -> bool:
     return bool(sent) and today - date.fromisoformat(sent) >= REPEAT_AFTER
 
 
+def take_yearly_entries(entries: dict, funder_id: str) -> str:
+    """Remove a funder's entries saved under the old one-id-per-year scheme.
+
+    Returns when it was last sent under them, or "", so that it isn't sent again.
+    """
+    old = [key for key in entries if key.startswith(f"{funder_id}:")]
+    return max((entries.pop(key).sent for key in old), default="")
+
+
 def to_entry(funder: Funder, today: date) -> tuple[Call, Verdict]:
     deadline = funder.closes or funder.opens or "sin fecha fija"
     if outdated(funder, today):
