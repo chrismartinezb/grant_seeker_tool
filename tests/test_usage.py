@@ -59,7 +59,8 @@ API_DOWN = anthropic.APIConnectionError(request=None)
 @pytest.mark.parametrize("error, text", [(usage.LimitReached("x"), "límite"), (API_DOWN, "falló")])
 def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F811
     from grant_digest import __main__ as cli
-    from grant_digest import scoring, state
+    from grant_digest import scoring
+    from grant_digest.state import History
 
     path, sent, monkeypatch = run
     answers = iter([scoring.Verdict(score=9, reason="encaja")])
@@ -71,7 +72,7 @@ def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F8
 
     monkeypatch.setattr(scoring, "score_call", score)
     cli.main()
-    assert state.load(path)[0] == {"eu:1"}
+    assert set(History(path).entries) == {"eu:1"}
     assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
     assert "Uso de IA" in sent[0]
 

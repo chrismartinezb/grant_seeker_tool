@@ -3,8 +3,9 @@ from types import SimpleNamespace
 import pytest
 
 from grant_digest import __main__ as cli
-from grant_digest import scoring, settings, state, telegram, usage
+from grant_digest import scoring, settings, telegram, usage
 from grant_digest.settings import Settings
+from grant_digest.state import History
 from tests.test_digest import TODAY, call, run  # noqa: F401  (run is a fixture)
 
 PIN = "Quiénes somos: PRIVATE-ABOUT\nQué buscamos:\n- podcasts\n- PRIVATE-TOPIC"
@@ -56,15 +57,19 @@ def pin(monkeypatch, text, allowed=True):
 def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
     path, sent, monkeypatch = run
     cli.main()
+    before = History(path).entries["eu:1"].settings
     sent.clear()
     pin(monkeypatch, PIN)
     cli.main()
-    assert "encaja" in sent[0] and "podcast ambiental" in sent[0] and "ha cambiado" in sent[0]
+    entry = History(path).entries["eu:1"]
+    assert "podcast ambiental" in sent[0] and "ha cambiado" in sent[0]
+    assert entry.settings != before  # checked again
+    assert entry.sent and "encaja" not in sent[0]  # but not sent twice
     sent.clear()
     cli.main()
-    assert "encaja" not in sent[0] and "ha cambiado" not in sent[0]
-    # The log and the saved file are public.
-    assert "PRIVATE" not in capsys.readouterr().out + path.read_text()
+    assert "ha cambiado" not in sent[0]
+    assert "PRIVATE" not in capsys.readouterr().out
+    assert "PRIVATE-TOPIC" not in (path / "history.csv").read_text()
 
 
 def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
@@ -74,17 +79,11 @@ def test_a_pin_by_someone_else_is_ignored_and_reported(run):  # noqa: F811
     assert "Se ignoró" in sent[0] and "temas por defecto" in sent[0]
 
 
-def test_a_list_from_the_older_version_still_works(run):  # noqa: F811
-    path, sent, _ = run
-    path.write_text('["eu:1"]')
-    cli.main()
-    assert "encaja" not in sent[0]
-    assert state.load(path)[0] == {"eu:1", "eu:2"}
-
-
-def test_failed_search_words_stop_the_run_and_keep_the_list(run):  # noqa: F811
+def test_failed_search_words_stop_the_run_and_keep_the_history(run):  # noqa: F811
     path, sent, monkeypatch = run
-    path.write_text('["eu:1"]')
+    cli.main()
+    before = (path / "history.csv").read_text()
+    sent.clear()
 
     def fail(*_):
         raise usage.LimitReached("x")
@@ -94,7 +93,7 @@ def test_failed_search_words_stop_the_run_and_keep_the_list(run):  # noqa: F811
     with pytest.raises(SystemExit):
         cli.main()
     assert "No se pudo preparar" in sent[0]
-    assert path.read_text() == '["eu:1"]'
+    assert (path / "history.csv").read_text() == before
 
 
 def fake_client(parsed):

@@ -24,12 +24,19 @@ def format_match(call: Call, verdict: Verdict) -> str:
 
 
 def build_messages(
-    matches: list[tuple[Call, Verdict]], problems: list[str], usage: str = ""
+    matches: list[tuple[Call, Verdict]],
+    problems: list[str],
+    usage: str = "",
+    monthly: bool = True,
 ) -> list[str]:
-    if matches:
-        header = f"<b>Convocatorias de la semana: {len(matches)}</b>"
+    if monthly and matches:
+        header = f"<b>Resumen del mes: {len(matches)} convocatorias nuevas</b>"
+    elif monthly:
+        header = "<b>Resumen del mes: no hay convocatorias nuevas que encajen.</b>"
+    elif matches:
+        header = f"<b>No esperan al resumen mensual: {len(matches)} convocatorias</b>"
     else:
-        header = "<b>Esta semana no hay convocatorias nuevas que encajen.</b>"
+        header = "<b>Aviso de la revisión semanal</b>"
     ranked = sorted(matches, key=lambda m: m[1].score, reverse=True)
     blocks = [header, *(format_match(c, v) for c, v in ranked)]
     if matches:

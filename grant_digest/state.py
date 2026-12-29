@@ -1,24 +1,91 @@
-"""Remember which calls were already checked, so nobody is told twice.
+"""Remember every call that was checked: when, with what result, and whether it was sent.
 
-Only public call ids and a keyed fingerprint of the settings are stored: no scores, reasons,
-profile or topics. That matters because artifacts of a public repository can be downloaded by
-anyone.
+The history holds scores and reasons, which are private, so it must never be saved in a public
+repository or its artifacts. It is a CSV so that people can open and search it.
 """
 
-import json
+import csv
+from dataclasses import astuple, dataclass, fields
+from datetime import date
 from pathlib import Path
 
+from .models import Call
+from .scoring import Verdict
 
-def load(path: Path) -> tuple[set[str], str]:
-    """The checked call ids, and the fingerprint of the settings they were checked with."""
-    if not path.exists():
-        return set(), ""
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(saved, list):  # saved before settings could change
-        saved = {"seen": saved}
-    return {str(item) for item in saved["seen"]}, saved.get("settings", "")
+FORMULA = ("=", "+", "-", "@", "\t")  # a spreadsheet would run a title that starts like this
 
 
-def save(path: Path, seen: set[str], settings: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"settings": settings, "seen": sorted(seen)}, indent=0), encoding="utf-8")
+@dataclass
+class Entry:
+    id: str
+    source: str
+    title: str
+    link: str
+    deadline: str
+    score: int
+    reason: str
+    checked: str  # ISO date
+    sent: str  # ISO date, or empty
+    settings: str  # fingerprint of the profile and search it was scored with
+
+    @property
+    def call(self) -> Call:
+        return Call(self.id, self.source, self.title, self.link, self.deadline)
+
+    @property
+    def verdict(self) -> Verdict:
+        return Verdict(score=self.score, reason=self.reason)
+
+
+def _plain(value: object) -> str:
+    text = str(value)
+    return f"'{text}" if text.startswith(FORMULA) else text
+
+
+class History:
+    def __init__(self, folder: Path) -> None:
+        self._calls = folder / "history.csv"
+        self._digest = folder / "last_digest.txt"
+        self.entries: dict[str, Entry] = {}
+        self.last_digest: date | None = None
+        if self._calls.exists():
+            with self._calls.open(encoding="utf-8", newline="") as file:
+                for row in csv.DictReader(file):
+                    entry = Entry(**(row | {"score": int(row["score"])}))
+                    self.entries[entry.id] = entry
+        if self._digest.exists():
+            self.last_digest = date.fromisoformat(self._digest.read_text(encoding="utf-8").strip())
+
+    def checked_with(self, settings: str) -> set[str]:
+        return {e.id for e in self.entries.values() if e.settings == settings}
+
+    def record(self, call: Call, verdict: Verdict, today: date, settings: str) -> None:
+        before = self.entries.get(call.id)
+        self.entries[call.id] = Entry(
+            call.id, call.source, call.title, call.link, call.deadline,
+            verdict.score, verdict.reason,
+            checked=today.isoformat(),
+            sent=before.sent if before else "",  # a new search doesn't send a call twice
+            settings=settings,
+        )  # fmt: skip
+
+    def waiting(self, settings: str, minimum: int, today: date) -> list[Entry]:
+        """Good calls found with the current search, not sent yet and not known to be closed."""
+        return [
+            e
+            for e in self.entries.values()
+            if e.settings == settings
+            and e.score >= minimum
+            and not e.sent
+            and (e.call.closes is None or e.call.closes >= today)
+        ]
+
+    def save(self) -> None:
+        self._calls.parent.mkdir(parents=True, exist_ok=True)
+        rows = sorted(self.entries.values(), key=lambda e: (e.checked, e.score), reverse=True)
+        with self._calls.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file, lineterminator="\n")
+            writer.writerow(field.name for field in fields(Entry))
+            writer.writerows([_plain(value) for value in astuple(row)] for row in rows)
+        if self.last_digest:
+            self._digest.write_text(f"{self.last_digest}\n", encoding="utf-8")
