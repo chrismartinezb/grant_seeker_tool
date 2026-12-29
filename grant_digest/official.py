@@ -186,7 +186,7 @@ class Reader:
             return from_bdns(number)
         if source == "private":
             return Official(private_funders.facts(call_id))
-        if source == "web":  # the rules are often in another page or a PDF, so it is never whole
+        if source in ("web", "publicweb"):  # the rules are often in another page or a PDF, so it is never whole
             return Official(webpage.fetch(link)[:MAX_LENGTH], whole=False)
         metadata = self._eu_calls()[call_id]
         dates = ", ".join(d[:10] for d in metadata.get("deadlineDate") or [])
