@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private to the association: never commit
+profile.md
+data/
+*.csv
+.idea/
+.DS_Store

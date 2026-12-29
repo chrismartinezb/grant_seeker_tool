@@ -1,0 +1,85 @@
+"""Count what the paid model calls cost, and refuse any that could pass the limit."""
+
+import json
+import math
+import os
+import threading
+
+import anthropic
+from anthropic.types import ParsedMessage, Usage
+from pydantic import ValidationError
+
+# USD per million tokens (input, output), checked December 2026.
+PRICES = {
+    "claude-sonnet-5": (2.00, 10.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6": (4.00, 20.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
+DEFAULT_LIMIT_USD = 1.00
+SCHEMA_TOKENS = 1500  # allowance for the output format the API adds to the prompt
+
+
+class LimitReached(RuntimeError):
+    pass
+
+
+def cost(model: str, input_tokens: int, output_tokens: int) -> float:
+    price_in, price_out = PRICES[model]
+    return (input_tokens * price_in + output_tokens * price_out) / 1e6
+
+
+def cost_of(model: str, usage: Usage) -> float:
+    return cost(model, usage.input_tokens, usage.output_tokens)
+
+
+def limit_from_env() -> float:
+    text = os.environ.get("MAX_USD_PER_RUN", "").strip()
+    if not text:
+        return DEFAULT_LIMIT_USD
+    try:
+        return Budget(float(text)).limit
+    except ValueError:
+        raise SystemExit("MAX_USD_PER_RUN must be a number above 0, such as 1.50.") from None
+
+
+class Budget:
+    """Every paid call goes through parse(), which sets its worst-case cost aside first.
+
+    That way the limit holds even when several calls run at once.
+    """
+
+    def __init__(self, limit: float) -> None:
+        if not (math.isfinite(limit) and limit > 0):  # comparing with nan never stops
+            raise ValueError("the limit must be a number above 0")
+        self.limit = limit
+        self.spent = 0.0
+        self.calls = 0
+        self._reserved = 0.0
+        self._lock = threading.Lock()
+
+    def parse(
+        self, client: anthropic.Anthropic, *, model: str, max_tokens: int, **request
+    ) -> ParsedMessage:
+        # A token is at least one byte, so the byte count can't be too low.
+        prompt = json.dumps([request["system"], request["messages"]], ensure_ascii=False)
+        worst = cost(model, len(prompt.encode()) + SCHEMA_TOKENS, max_tokens)
+        with self._lock:
+            if self.spent + self._reserved + worst > self.limit:
+                raise LimitReached(f"the ${self.limit:.2f} limit")
+            self._reserved += worst
+
+        charge = 0.0
+        try:
+            reply = client.messages.parse(model=model, max_tokens=max_tokens, **request)
+            charge = cost_of(model, reply.usage)
+            return reply
+        except ValidationError:
+            charge = worst  # billed, but the usage is lost with the reply
+            raise
+        finally:
+            with self._lock:
+                self._reserved -= worst
+                self.spent += charge
+                self.calls += charge > 0
