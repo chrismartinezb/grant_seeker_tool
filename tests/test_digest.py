@@ -79,7 +79,7 @@ def run(monkeypatch, tmp_path):
     """Run the whole program with fake portals, scoring and Telegram."""
     path, sent = tmp_path / "seen.json", []
 
-    def broken(today, seen):
+    def broken(today, seen, terms):
         raise requests.ConnectionError
 
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--state", str(path)])
@@ -87,11 +87,12 @@ def run(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "x")
     monkeypatch.setattr(
         cli, "SOURCES",
-        {"BDNS": broken, "UE": lambda today, seen: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
+        {"BDNS": broken, "UE": lambda today, seen, terms: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
     )
     verdicts = {"eu:1": Verdict(score=9, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
-    monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, today: verdicts[c.id])
+    monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
+    monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: ("", False))
     return path, sent, monkeypatch
 
 
@@ -99,7 +100,7 @@ def test_run_reports_failures_and_remembers_scored_calls(run, capsys):
     path, sent, _ = run
     cli.main()
     assert "PRIVATE" in sent[0] and "BDNS" in sent[0]
-    assert state.load(path) == {"eu:1", "eu:2"}  # the unscored call is retried
+    assert state.load(path)[0] == {"eu:1", "eu:2"}  # the unscored call is retried
     assert "PRIVATE" not in capsys.readouterr().out  # logs are public
 
 

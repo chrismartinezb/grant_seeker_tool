@@ -37,10 +37,10 @@ KEYWORDS = [
 ]
 
 
-def search_ids(today: date) -> list[str]:
+def search_ids(today: date, keywords: list[str]) -> list[str]:
     since = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%d/%m/%Y")
     found: dict[str, None] = {}
-    for keyword in KEYWORDS:
+    for keyword in keywords:
         response = requests.get(
             f"{API}/convocatorias/busqueda",
             params={
@@ -126,9 +126,9 @@ def to_call(number: str, detail: dict) -> Call:
     )
 
 
-def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
+def fetch_open_calls(today: date, seen: set[str], keywords: list[str]) -> list[Call]:
     calls = []
-    for number in search_ids(today):
+    for number in search_ids(today, keywords):
         if f"bdns:{number}" in seen:
             continue
         detail = fetch_detail(number)

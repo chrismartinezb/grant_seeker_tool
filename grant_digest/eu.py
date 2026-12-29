@@ -32,7 +32,7 @@ PROGRAMMES = {
 }
 
 
-def search() -> list[dict]:
+def search(text: str) -> list[dict]:
     query = {
         "bool": {
             "must": [
@@ -47,7 +47,7 @@ def search() -> list[dict]:
             SEARCH_URL,
             params={
                 "apiKey": PUBLIC_KEY,
-                "text": SEARCH_TEXT,
+                "text": text,
                 "pageSize": PAGE_SIZE,
                 "pageNumber": page,
             },
@@ -115,9 +115,9 @@ def to_call(result: dict, today: date) -> Call | None:
     )
 
 
-def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
+def fetch_open_calls(today: date, seen: set[str], text: str) -> list[Call]:
     calls: dict[str, Call] = {}
-    for result in search():
+    for result in search(text):
         call = to_call(result, today)
         if call and call.id not in seen:
             calls.setdefault(call.id, call)

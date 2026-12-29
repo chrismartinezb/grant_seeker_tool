@@ -71,7 +71,7 @@ def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F8
 
     monkeypatch.setattr(scoring, "score_call", score)
     cli.main()
-    assert state.load(path) == {"eu:1"}
+    assert state.load(path)[0] == {"eu:1"}
     assert "Quedan 2 convocatorias" in sent[0] and text in sent[0]
     assert "Uso de IA" in sent[0]
 
