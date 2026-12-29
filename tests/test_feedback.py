@@ -287,17 +287,16 @@ def run(google, monkeypatch, tmp_path):
     sent, scored = [], []
     offered = [Call(f"eu:{n}", "UE", f"TÍTULO {n}", "https://x.example", "2027-06-30") for n in (1, 2)]
 
-    def score(client, budget, profile, call, today, looking_for, shown):
+    def score(client, budget, profile, call, today, shown):
         scored.append((call.id, shown))
         return Verdict(score=4, reason="cerca")
 
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(tmp_path)])
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ORG_PROFILE", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(name, "x")
-    monkeypatch.setattr(cli, "SOURCES", {"UE": lambda today, seen, terms: [c for c in offered if c.id not in seen]})
+    monkeypatch.setattr(cli, "SOURCES", {"UE": lambda today, seen: [c for c in offered if c.id not in seen]})
     monkeypatch.setattr(scoring, "score_call", score)
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
-    monkeypatch.setattr(telegram, "pinned_message", lambda token, chat: ("", False))
     return offered, scored, sent
 
 
