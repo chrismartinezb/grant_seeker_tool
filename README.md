@@ -12,11 +12,13 @@ People make every decision. The tool only finds and explains calls.
    ([BDNS](https://www.infosubvenciones.es)), the EU's own calls, and the small grants that
    EU-funded projects pass on themselves (the "type 8" search in
    [the EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal/)).
+   Every open EU call is read; BDNS is searched by topic words.
    A handful of Madrid associations-and-volunteering searches run on BDNS every time, even when
    the search has been changed from Telegram. Horizon Europe calls are dropped before scoring,
    since the association could only ever join one as a minor partner (`eu.DROP_HORIZON`).
-2. **Filter** with plain rules: closed calls, direct awards and calls that exclude legal
-   entities are dropped before any AI is used.
+2. **Filter** with plain rules: closed calls, direct awards, calls that exclude legal entities
+   and calls whose title shows they are scholarships or internships are dropped before any AI is
+   used. So are pass-through grants whose title names only companies (`prefilter.py`).
 3. **Score** each remaining call from 0 to 10 against the association's profile. A general grant
    for local associations can score well even with no environmental angle; a grant limited to one
    city district scores 0 if the profile names a different district (6, with that reason, if the
@@ -52,8 +54,9 @@ Qué buscamos: ayudas para podcasts, educación ambiental y juventud
 ```
 
 - **Quiénes somos** is added to the saved profile and wins where they differ.
-- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for each portal
-  in one small call, and the digest shows them so the team can check.
+- **Qué buscamos** replaces the built-in topics. Claude turns it into search words for BDNS in one
+  small call, and the digest shows them so the team can check. EU calls are all read anyway, and
+  the scoring takes the topics into account.
 - When either changes, open calls are checked again. Calls already sent are not sent again.
 - To change it later, edit the message, or pin a new one if Telegram no longer allows editing.
   Telegram gives the bot only the newest pinned message, so an unrelated newer one hides it.
@@ -70,7 +73,8 @@ partnerships and Journalismfund's Sustainable Media for Democracy fund, to start
 scraping and no AI scoring: each one is shown once a year, in its own section of the monthly
 digest, and never shown again that year even if the search changes meanwhile. If the official page
 didn't confirm it is currently open, it says "Comprueba las fechas" (check the dates) rather than
-claiming it is open. This reuses the same history as everything else — there is no second file
+claiming it is open. A deadline that has passed is no longer shown, and a page checked more than
+180 days ago is not reported as open. This reuses the same history as everything else — there is no second file
 tracking what has been shown.
 
 ## Does the model choose well?
@@ -91,7 +95,7 @@ The evaluation uses the same prompt and score threshold as the digest. It report
 
 | System | Precision | Recall |
 |---|---|---|
-| Keyword baseline | 25% (13% to 43%) | 70% (40% to 89%) |
+| Keyword baseline | 11% (4% to 27%) | 50% (19% to 81%) |
 
 Brackets show 95% intervals, which are wide because the set is small. Model results will be added
 after the first real run.

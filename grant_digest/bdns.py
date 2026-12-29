@@ -7,6 +7,7 @@ from datetime import date, timedelta
 
 import requests
 
+from . import prefilter
 from .models import Call
 
 API = "https://www.infosubvenciones.es/bdnstrans/api"
@@ -17,6 +18,8 @@ LOOKBACK_DAYS = 60
 BENEFICIARY_TYPES = "2,5"
 REGIONS = "1,25,26,27"  # national + Madrid at each NUTS level
 MAX_WORKERS = 4
+ATTEMPTS = 6
+RATE_LIMIT_WAIT = 2.0  # seconds, doubled after each 429: 62 in all before giving up
 
 # Always searched in addition to the active topics, so broader local calls for associations
 # and volunteering aren't missed just because they don't mention climate or communication.
@@ -53,21 +56,21 @@ KEYWORDS = [
 
 
 def _get(url: str, params: dict) -> dict:
-    """A GET with a timeout and one retry, since a single slow call shouldn't fail the batch.
+    """A GET with a timeout and retries, since a single bad call shouldn't fail the whole source.
 
-    A rate limit (429) waits longer before that one retry: several threads hitting this API at
-    once makes it far more likely to be hit than the old, one-at-a-time version ever saw.
+    BDNS answers 429 when several threads ask at once, and can keep doing so for a while, so
+    a rate limit is waited out for longer each time.
     """
-    for attempt in (1, 2):
+    for attempt in range(ATTEMPTS):
         try:
             response = requests.get(url, params=params, timeout=30)
             response.raise_for_status()
             return response.json()
         except requests.RequestException as error:
-            if attempt == 2:
-                raise
             rate_limited = error.response is not None and error.response.status_code == 429
-            time.sleep(2.0 if rate_limited else 0.5)
+            if attempt == ATTEMPTS - 1 or (attempt and not rate_limited):
+                raise
+            time.sleep(RATE_LIMIT_WAIT * 2**attempt if rate_limited else 0.5)
 
 
 def search_ids(today: date, keywords: list[str]) -> list[str]:
@@ -141,6 +144,8 @@ def rejection_reason(detail: dict, today: date) -> str | None:
     ).upper()
     if who and "JURÍDICA" not in who and "JURIDICA" not in who:
         return "legal entities not eligible"
+    if prefilter.for_individuals(detail.get("descripcion") or ""):
+        return "for individuals"
     return None
 
 

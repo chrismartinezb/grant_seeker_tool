@@ -7,6 +7,7 @@ from datetime import date
 
 import requests
 
+from . import prefilter
 from .models import Call
 
 SEARCH_URL = "https://api.tech.ec.europa.eu/search-api/prod/rest/search"
@@ -17,20 +18,18 @@ PUBLIC_PAGE = (
 )
 SOURCE = "UE"
 
-SEARCH_TEXT = "climate communication awareness citizens engagement"
-MAX_PAGES = 3
 PAGE_SIZE = 100
+MAX_SAFETY_PAGES = 30  # every page is read; this only guards against a runaway loop
+# Matches everything: searching by topic words hid most of the open calls.
+ANY_TEXT = "***"
 
 # Horizon Europe topics are almost always large research consortia the association could only
 # join as a minor partner. Set to False to see them again.
 DROP_HORIZON = True
 
 # A separate search for small grants that EU-funded projects pass on themselves (type "8"),
-# rather than the Commission's own calls (type "1"). "***" matches everything, since there is
-# no topic text to search on.
+# rather than the Commission's own calls (type "1").
 PASS_THROUGH_TYPE = "8"
-PASS_THROUGH_TEXT = "***"
-MAX_SAFETY_PAGES = 10  # there is no real page cap; this only guards against a runaway loop
 
 HTML_TAG = re.compile(r"<[^>]+>")
 DETAIL_LENGTH = 1500
@@ -81,8 +80,8 @@ def _search(type_code: str, text: str, max_pages: int) -> list[dict]:
     return results
 
 
-def search(text: str) -> list[dict]:
-    return _search("1", text, MAX_PAGES)  # "1" is grant topics
+def search() -> list[dict]:
+    return _search("1", ANY_TEXT, MAX_SAFETY_PAGES)  # "1" is grant topics
 
 
 def _first(metadata: dict, key: str) -> str:
@@ -118,6 +117,8 @@ def to_call(result: dict, today: date) -> Call | None:
     title = _first(metadata, "title")
     if title in ("", identifier):  # some topics only repeat their identifier
         title = _first(metadata, "callTitle") or identifier
+    if prefilter.for_individuals(title):
+        return None
     programme = _first(metadata, "frameworkProgramme")
     return Call(
         id=f"eu:{identifier}",
@@ -136,9 +137,9 @@ def to_call(result: dict, today: date) -> Call | None:
     )
 
 
-def fetch_open_calls(today: date, seen: set[str], text: str) -> list[Call]:
+def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
     calls: dict[str, Call] = {}
-    for result in search(text):
+    for result in search():
         call = to_call(result, today)
         if call and call.id not in seen:
             calls.setdefault(call.id, call)
@@ -151,7 +152,7 @@ def _plain_text(metadata: dict, key: str) -> str:
 
 
 def search_pass_through() -> list[dict]:
-    return _search(PASS_THROUGH_TYPE, PASS_THROUGH_TEXT, MAX_SAFETY_PAGES)
+    return _search(PASS_THROUGH_TYPE, ANY_TEXT, MAX_SAFETY_PAGES)
 
 
 def to_pass_through_call(result: dict, today: date) -> Call | None:
@@ -160,10 +161,13 @@ def to_pass_through_call(result: dict, today: date) -> Call | None:
     deadline = next_deadline(metadata, today)
     if not reference or not deadline:
         return None
+    title = _first(metadata, "callTitle") or reference
+    if prefilter.for_individuals(title) or prefilter.for_companies(title):
+        return None
     return Call(
         id=f"eu:{reference}",
         source=SOURCE,
-        title=_first(metadata, "callTitle") or reference,
+        title=title,
         link=result.get("url") or _first(metadata, "url"),
         deadline=deadline,
         details="\n".join(
