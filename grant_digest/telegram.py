@@ -5,6 +5,7 @@ from html import escape
 
 import requests
 
+from .discover import Suggestion
 from .guide import Guide, sections
 from .models import Call
 from .private_funders import SOURCE as PRIVATE_SOURCE
@@ -38,6 +39,14 @@ def format_private(call: Call, verdict: Verdict) -> str:
     )
 
 
+def format_suggestion(row: Suggestion) -> str:
+    return (
+        f"<b>{escape(row.name[:200])}</b>\n"
+        f'<a href="{escape(row.link)}">{escape(row.link)}</a>\n'
+        f"{escape(row.why[:500])}"
+    )
+
+
 def with_details(summary: str, guide: Guide | None) -> list[str]:
     """One block if it fits in a message; otherwise one per section, so none is cut in half."""
     if not guide:
@@ -60,6 +69,7 @@ def build_messages(
     usage: str = "",
     monthly: bool = True,
     guides: dict[str, Guide] | None = None,
+    suggestions: list[Suggestion] | None = None,
 ) -> list[str]:
     guides = guides or {}
     ai_matches = [(c, v) for c, v in matches if c.source != PRIVATE_SOURCE]
@@ -83,6 +93,13 @@ def build_messages(
         blocks.append(f"<b>Fundaciones y becas privadas: {len(private_matches)}</b>")
         for c, v in private_matches:
             blocks += with_details(format_private(c, v), guides.get(c.id))
+    if suggestions:
+        blocks.append(f"<b>Fundaciones nuevas que se podrían vigilar: {len(suggestions)}</b>")
+        blocks += map(format_suggestion, suggestions)
+        blocks.append(
+            "Para vigilar una, escribe «sí» en su fila de data/funders.csv, en la columna watch. "
+            "Con «no», o en blanco, no se vigila."
+        )
     blocks += [f"⚠️ {escape(p)}" for p in problems]
     if usage:
         blocks.append(f"<i>{escape(usage)}</i>")

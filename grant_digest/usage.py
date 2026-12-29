@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import anthropic
-from anthropic.types import ParsedMessage, Usage
+from anthropic.types import Message, ParsedMessage, Usage
 from pydantic import ValidationError
 
 # USD per million tokens (input, output), checked December 2026.
@@ -24,6 +24,7 @@ DEFAULT_LIMIT_USD = 2.50
 # Text kept in the cache for five minutes costs this many times the input price.
 CACHE_WRITE = 1.25
 CACHE_READ = 0.1  # less on the newest models, so the estimate is never too low
+WEB_SEARCH = 0.01  # USD each
 SCHEMA_TOKENS = 1500  # allowance for the output format the API adds to the prompt
 
 
@@ -41,7 +42,9 @@ def cost_of(model: str, usage: Usage) -> float:
     read = getattr(usage, "cache_read_input_tokens", None) or 0
     price_in, _ = PRICES[model]
     cached = (written * CACHE_WRITE + read * CACHE_READ) * price_in / 1e6
-    return cost(model, usage.input_tokens, usage.output_tokens) + cached
+    tools = getattr(usage, "server_tool_use", None)
+    searches = (getattr(tools, "web_search_requests", None) or 0) * WEB_SEARCH
+    return cost(model, usage.input_tokens, usage.output_tokens) + cached + searches
 
 
 def limit_from_env() -> float:
@@ -55,9 +58,10 @@ def limit_from_env() -> float:
 
 
 class Budget:
-    """Every paid call goes through parse(), which sets its worst-case cost aside first.
+    """Every paid call goes through here, and sets its worst-case cost aside first.
 
-    That way the limit holds even when several calls run at once.
+    That way the limit holds even when several calls run at once. A web search is the exception:
+    see search().
     """
 
     def __init__(self, limit: float) -> None:
@@ -104,5 +108,27 @@ class Budget:
         finally:
             with self._lock:
                 self._reserved -= worst
+                self.spent += charge
+                self.calls += charge > 0
+
+    def search(
+        self, client: anthropic.Anthropic, allowance: float, *, model: str, **request
+    ) -> Message:
+        """A call that searches the web. What it finds is billed too, and has no known limit.
+
+        So the allowance is an estimate, and one call can pass the limit by what it costs above it.
+        """
+        with self._lock:
+            if self.spent + self._reserved + allowance > self.limit:
+                raise LimitReached(f"the ${self.limit:.2f} limit")
+            self._reserved += allowance
+        charge = 0.0
+        try:
+            reply = client.messages.create(model=model, **request)
+            charge = cost_of(model, reply.usage)
+            return reply
+        finally:
+            with self._lock:
+                self._reserved -= allowance
                 self.spent += charge
                 self.calls += charge > 0

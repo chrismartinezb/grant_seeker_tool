@@ -8,7 +8,7 @@ from pathlib import Path
 import anthropic
 import requests
 
-from . import bdns, editions, eu, private_funders, scoring, telegram, timing
+from . import bdns, discover, editions, eu, pages, private_funders, scoring, telegram, timing
 from . import profile as profiles
 from .feedback import Feedback
 from .guide import SHARE_OF_BUDGET, Guides
@@ -78,6 +78,7 @@ def main() -> None:
     print(f"BDNS: {len(who.words)} topic searches")
     profile = who.text
     budget = Budget(limit_from_env())
+    search_limit = discover.limit_from_env()
     client = anthropic.Anthropic()
     history = History(args.data)
     today = date.today()
@@ -107,6 +108,16 @@ def main() -> None:
         if not args.dry_run:
             telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
         sys.exit("Every source failed.")
+
+    # Pages that can't be opened or read yet are mentioned in the monthly digest only.
+    funders, watch = discover.Funders(args.data), pages.Watch(args.data)
+    found = [c for c in watch.check(client, budget, funders.pages(), today) if c.id not in seen]
+    print(f"{pages.SOURCE}: {len(found)} new open calls")
+    calls += found
+    if monthly:
+        problems += watch.notes
+    if not args.dry_run:
+        watch.save()  # straight away, because reading the pages was paid for
 
     # Shown to the model as examples for new calls. It isn't in the fingerprint, so a comment
     # never pays for old calls again.
@@ -194,6 +205,13 @@ def main() -> None:
         guides.save()  # before sending, for the same reason as the history
 
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
+    # Not in a dry run, which would pay for the search and then forget what it found.
+    if monthly and not args.dry_run and funders.search_is_due(today):
+        extra = Budget(search_limit)
+        problems += funders.search(client, extra, profile, today)
+        usage += f". Búsqueda de fundaciones: ${extra.spent:.2f} de ${extra.limit:.2f}"
+        funders.save()  # before sending, for the same reason as the history
+    suggestions = funders.unsent() if monthly else []
     footer = "\n".join(filter(None, [team.summary(), usage]))
     messages = telegram.build_messages(
         [(entry.call, entry.verdict) for entry in due],
@@ -201,6 +219,7 @@ def main() -> None:
         footer,
         monthly,
         {entry.id: guide for entry in due if (guide := guides.get(entry.id, current))},
+        suggestions,
     )
     if args.dry_run:
         print("\n\n".join(messages))
@@ -212,6 +231,9 @@ def main() -> None:
         if monthly:
             history.last_digest = today
         history.save()
+        for row in suggestions:
+            row.sent = today.isoformat()
+        funders.save()
         print("Digest sent" if monthly else "Notice sent")
     else:
         print("Nothing that can't wait for the monthly digest")
