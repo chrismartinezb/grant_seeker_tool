@@ -100,6 +100,8 @@ Optionally, the team can say which grants were good or bad, and why, in a privat
 3. At the next check, up to 12 of those answers are shown to Claude as examples when it scores new
    calls. Nothing is trained.
 
+- **After a re-score**, the score and reason of the calls already in the sheet are updated. The team's own columns are never
+  touched.
 - **Cost:** a comment only affects calls that haven't been scored yet. The examples are limited to
   4,000 characters, about half a cent per call, and count towards the spending limit.
 - **Untrusted text:** comments are passed as data, and can't change the eligibility rules in the

@@ -89,6 +89,7 @@ class Sheet:
         self._token = token
         self._header: list[str] = []
         self._ids: list[str] = []  # of each row under the header, as last read
+        self._judged: list[tuple[str, str]] = []  # what each row says in "Nota IA" and "Motivo IA"
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
         # requests puts the URL, which holds the sheet's id, in its errors, so they are replaced.
@@ -122,12 +123,13 @@ class Sheet:
             raise FeedbackError("the first row of the sheet is not the expected header")
         answers: dict[str, Answer] = {}
         skipped = 0
-        self._ids = []
+        self._ids, self._judged = [], []
         for values in rows[1:]:
             row = {name: str(value).strip() for name, value in zip(self._header, values)}
             decision = _decision(row.get("Decisión", ""))
             call_id = row.get("ID", "")
             self._ids.append(call_id)
+            self._judged.append((row.get("Nota IA", ""), row.get("Motivo IA", "")))
             if not call_id or call_id in answers or decision is None:
                 skipped += bool(row.get("Decisión"))
             if call_id and call_id not in answers:
@@ -195,6 +197,29 @@ class Sheet:
             ":batchUpdate",
             json={"requests": [{"updateSheetProperties": freeze}, {"setDataValidation": choices}]},
         )
+
+    def update_scores(self, entries: dict[str, Entry]) -> int:
+        """Show the latest score and reason of calls already in the sheet. Nothing else is touched."""
+        # Read again: scoring takes minutes, and people may have moved or deleted rows meanwhile.
+        self.read()
+        if not {"Nota IA", "Motivo IA"} <= set(self._header):
+            return 0
+        writes, changed = [], 0
+        for number, (call_id, shown) in enumerate(zip(self._ids, self._judged), start=2):
+            entry = entries.get(call_id)
+            if not entry:
+                continue
+            latest = (str(entry.score), entry.reason[:500].strip())
+            if latest == shown:
+                continue
+            changed += 1
+            for name, value in (("Nota IA", entry.score), ("Motivo IA", latest[1])):
+                column = chr(ord("A") + self._header.index(name))  # only A to Z are read
+                writes.append({"range": f"{column}{number}", "values": [[value]]})
+        if writes:
+            body = {"valueInputOption": "RAW", "data": writes}
+            self._request("POST", "/values:batchUpdate", json=body)
+        return changed
 
     def add(self, new: list[tuple[Entry, Verdict]], today: date) -> None:
         rows: list[list] = []
@@ -302,6 +327,12 @@ class Feedback:
         """
         if not (self._sheet and self._readable):  # unread, it could add a call twice
             return
+        try:
+            changed = self._sheet.update_scores({e.id: e for e in entries if e.source != PRIVATE_SOURCE})
+            print(f"Feedback sheet: {changed} earlier scores updated")
+        except FeedbackError as error:
+            print(f"Feedback sheet: earlier scores could not be updated, {error}")
+            self.problems.append("No se pudieron actualizar las notas en la hoja de comentarios.")
         waiting = [
             e
             for e in entries
