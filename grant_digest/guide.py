@@ -102,7 +102,8 @@ def _letters(text: str) -> str:
 
 
 def _figures(text: str) -> set[str]:
-    joined = re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", text)  # 25.000 and 25,000 are 25000
+    # 25.000, 25,000 and the EU's "25 000" are all 25000.
+    joined = re.sub(r"(?<!\d)\d{1,3}(?:[.,\s]\d{3})+(?!\d)", lambda m: re.sub(r"\D", "", m[0]), text)
     return {figure.lstrip("0") or "0" for figure in re.findall(r"\d+", joined)}
 
 

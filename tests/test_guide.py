@@ -23,6 +23,12 @@ def draft(**lists):
     return Draft(**({name: [] for name in Draft.model_fields} | lists))
 
 
+def test_figures_are_the_same_however_thousands_are_written():
+    for text in ("3.500.000 €", "EUR 3 500 000", "3,500,000", "3\u00a0500\u00a0000"):
+        assert guide._figures(text) == {"3500000"}
+    assert guide._figures("el 20.01.2027, 2 de 100") == {"20", "1", "2027", "2", "100"}
+
+
 @pytest.mark.parametrize(
     "text, quote, kept",
     [
