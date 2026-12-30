@@ -56,7 +56,7 @@ def read(text: str) -> Profile:
     if not headings:
         return Profile(text)
     found = {}
-    for heading, following in zip(headings, [*headings[1:], None]):
+    for heading, following in zip(headings, [*headings[1:], None], strict=True):
         body = text[heading.end() : following.start() if following else None]
         found[heading[1].lower().split()[0]] = body.strip()
     kinds = found.get("tipos", "").lower()

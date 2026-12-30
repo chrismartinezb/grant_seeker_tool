@@ -235,7 +235,7 @@ class Watch:
         return self._open(pages, today)
 
     def _open(self, pages: list[Page], today: date) -> list[Call]:
-        calls = {}
+        calls: dict[str, Call] = {}
         for page in pages:
             for saved in self._saved.get(page.link, {}).get("calls", []):
                 found = Found(**saved)

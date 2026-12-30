@@ -59,14 +59,15 @@ def _search(type_code: str, text: str, max_pages: int) -> list[dict]:
     }
     results: list[dict] = []
     for page in range(1, max_pages + 1):
+        params: dict[str, str | int] = {
+            "apiKey": PUBLIC_KEY,
+            "text": text,
+            "pageSize": PAGE_SIZE,
+            "pageNumber": page,
+        }
         response = requests.post(
             SEARCH_URL,
-            params={
-                "apiKey": PUBLIC_KEY,
-                "text": text,
-                "pageSize": PAGE_SIZE,
-                "pageNumber": page,
-            },
+            params=params,
             files={
                 "query": (None, json.dumps(query), "application/json"),
                 "languages": (None, json.dumps(["en"]), "application/json"),

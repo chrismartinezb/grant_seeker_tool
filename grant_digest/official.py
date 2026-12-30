@@ -133,7 +133,7 @@ def from_bdns(number: str) -> Official:
 
 
 def _eu_text(metadata: dict) -> str:
-    parts = []
+    parts: list[str] = []
     for key, label in EU_FIELDS.items():
         value = eu._first(metadata, key)
         if not value:
@@ -170,7 +170,7 @@ class Reader:
 
     def _eu_calls(self) -> dict[str, dict]:
         if self._eu is None:
-            found = {}
+            found: dict[str, dict] = {}
             for result in eu.search():
                 metadata = result.get("metadata") or {}
                 found.setdefault(f"eu:{eu._first(metadata, 'identifier')}", metadata)
@@ -192,7 +192,8 @@ class Reader:
             return from_bdns(number)
         if source == "private":
             return Official(private_funders.facts(call_id))
-        if source in ("web", "publicweb"):  # the rules are often in another page or a PDF, so it is never whole
+        # The rules are often in another page or a PDF, so the page alone is never whole.
+        if source in ("web", "publicweb"):
             return Official(webpage.fetch(link)[:MAX_LENGTH], whole=False)
         metadata = self._eu_calls()[call_id]
         dates = ", ".join(d[:10] for d in metadata.get("deadlineDate") or [])

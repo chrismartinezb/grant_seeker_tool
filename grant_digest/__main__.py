@@ -1,7 +1,7 @@
 import argparse
 import os
 import sys
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
@@ -58,7 +58,7 @@ def soonest_first(call: Call) -> str:
     return call.deadline if call.deadline[:4].isdigit() else ""
 
 
-def main() -> None:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="grant_digest", description="Check for grants and send what is due."
     )
@@ -71,16 +71,10 @@ def main() -> None:
     parser.add_argument(
         "--data", type=Path, default=Path("data"), help="folder of the history, which is private"
     )
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    if args.dry_run and os.environ.get("GITHUB_ACTIONS"):
-        sys.exit("--dry-run would print the results in a public log. Run it locally.")
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not args.dry_run and not (token and chat_id):
-        sys.exit("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.")
 
-    secret = load_profile()
+def read_profile(secret: str) -> profiles.Profile:
     try:
         who = profiles.read(secret)
     except ValueError as error:
@@ -93,76 +87,133 @@ def main() -> None:
         f"Profile: {len(who.words)} BDNS topic searches, {len(who.applicants)} kinds of applicant, "
         f"{len(who.unwanted)} title filters"
     )
-    profile = who.text
+    return who
+
+
+@dataclass
+class Run:
+    """What every step of one check needs. Logs show counts only: the rest must stay private."""
+
+    args: argparse.Namespace
+    token: str
+    chat_id: str
+    who: profiles.Profile
+    budget: Budget
+    search_limit: float
+    client: anthropic.Anthropic
+    history: History
+    today: date
+    monthly: bool
+    current: str  # fingerprint of the profile, model and prompts that scores are given with
+    problems: list[str] = field(default_factory=list)  # said in the message
+
+
+def start() -> Run:
+    """Read the options, secrets and history, and stop early if something needed is missing."""
+    args = parse_args()
+    if args.dry_run and os.environ.get("GITHUB_ACTIONS"):
+        sys.exit("--dry-run would print the results in a public log. Run it locally.")
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
+    if not args.dry_run and not (token and chat_id):
+        sys.exit("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required.")
+
+    secret = load_profile()
+    who = read_profile(secret)
     budget = Budget(limit_from_env())
     search_limit = discover.limit_from_env()
     client = anthropic.Anthropic()
     history = History(args.data)
     today = date.today()
-    monthly = args.digest or timing.digest_is_due(history.last_digest, today)
+    return Run(
+        args=args,
+        token=token,
+        chat_id=chat_id,
+        who=who,
+        budget=budget,
+        search_limit=search_limit,
+        client=client,
+        history=history,
+        today=today,
+        monthly=args.digest or timing.digest_is_due(history.last_digest, today),
+        current=scoring.fingerprint(token, secret),
+    )
 
-    # From here on, log counts only: titles, scores and reasons must stay private.
-    problems: list[str] = []
-    current = scoring.fingerprint(token, secret)
-    seen = history.checked_with(current)
-    if history.entries and not seen:
-        print("The profile or the scoring changed: every open call is checked again")
-        when = "" if monthly else " Lo que encaje llegará en el próximo resumen mensual."
-        problems.append(f"El perfil o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}")
 
+def fetch_public(run: Run, seen: set[str]) -> list[Call]:
+    """Open calls from the public portals. One portal failing doesn't stop the others."""
     calls, failed = [], 0
     for name, fetch in SOURCES.items():
         try:
-            found = fetch(today, seen, who)
+            found = fetch(run.today, seen, run.who)
         except (requests.RequestException, ValueError, KeyError) as error:
             print(f"{name}: failed ({type(error).__name__})")
             failed += 1
-            problems.append(f"No se pudo consultar {name} esta semana.")
+            run.problems.append(f"No se pudo consultar {name} esta semana.")
             continue
         print(f"{name}: {len(found)} new open calls")
         calls += found
     if failed == len(SOURCES):
-        if not args.dry_run:
-            telegram.send(token, chat_id, telegram.build_messages([], problems, monthly=False))
+        if not run.args.dry_run:
+            telegram.send(
+                run.token, run.chat_id, telegram.build_messages([], run.problems, monthly=False)
+            )
         sys.exit("Every source failed.")
+    return calls
+
+
+def collect(run: Run, funders: discover.Funders) -> list[Call]:
+    """Every call that needs a score, from the portals, watched pages and the funder list."""
+    seen = run.history.checked_with(run.current)
+    if run.history.entries and not seen:
+        print("The profile or the scoring changed: every open call is checked again")
+        when = "" if run.monthly else " Lo que encaje llegará en el próximo resumen mensual."
+        run.problems.append(
+            f"El perfil o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}"
+        )
+    calls = fetch_public(run, seen)
 
     # Pages that can't be opened or read yet are mentioned in the monthly digest only.
-    funders, watch = discover.Funders(args.data), pages.Watch(args.data)
-    found = [c for c in watch.check(client, budget, funders.pages(), today) if c.id not in seen]
+    watch = pages.Watch(run.args.data)
+    found = [
+        c
+        for c in watch.check(run.client, run.budget, funders.pages(), run.today)
+        if c.id not in seen
+    ]
     print(f"{pages.SOURCE}: {len(found)} new open calls")
     calls += found
-    if monthly:
-        problems += watch.notes
-    if not args.dry_run:
+    if run.monthly:
+        run.problems += watch.notes
+    if not run.args.dry_run:
         watch.save()  # straight away, because reading the pages was paid for
 
-    calls += private_funders.to_score(history.entries, current, today)
+    calls += private_funders.to_score(run.history.entries, run.current, run.today)
 
     # The profile's own fixed filters, which need no AI.
     wanted = []
     for call in calls:
-        if why := who.discards(call):
-            history.record(call, scoring.Verdict(score=0, reason=why), today, current)
+        if why := run.who.discards(call):
+            verdict = scoring.Verdict(score=0, reason=why)
+            run.history.record(call, verdict, run.today, run.current)
         else:
             wanted.append(call)
     print(f"Discarded by the profile's filters: {len(calls) - len(wanted)}")
-    calls = wanted
+    return wanted
 
-    # Shown to the model as examples for new calls. It isn't in the fingerprint, so a comment
-    # never pays for old calls again.
-    team = Feedback(args.data)
-    team.load()
-    examples = team.prompt()
 
+def score(run: Run, calls: list[Call], examples: str) -> tuple[int, BaseException | None]:
+    """Score the summaries. Returns how many were scored and what stopped the rest, if anything."""
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
-    with budget.holding(SHARE_TO_READ + SHARE_OF_BUDGET):
-        outcomes, stopped = scoring.score_all(client, budget, profile, calls, today, feedback=examples)
+    with run.budget.holding(SHARE_TO_READ + SHARE_OF_BUDGET):
+        outcomes, stopped = scoring.score_all(
+            run.client, run.budget, run.who.text, calls, run.today, feedback=examples
+        )
     checked = unscored = left = 0
     for call, outcome in zip(calls, outcomes, strict=True):
-        if outcome.status == "scored":
-            history.record(call, outcome.verdict, today, current)
+        if outcome.verdict:
+            run.history.record(call, outcome.verdict, run.today, run.current)
             checked += 1
         elif outcome.status == "unusable":
             unscored += 1
@@ -170,35 +221,33 @@ def main() -> None:
             left += 1
     if left:
         why = (
-            f"se alcanzó el límite de gasto de ${budget.limit:.2f}"
+            f"se alcanzó el límite de gasto de ${run.budget.limit:.2f}"
             if isinstance(stopped, LimitReached)
             else "falló el servicio de IA"
         )
-        problems.append(f"Quedan {left} convocatorias para la próxima vez: {why}.")
+        run.problems.append(f"Quedan {left} convocatorias para la próxima vez: {why}.")
         print(f"Stopped early ({type(stopped).__name__}), {left} calls left for next time")
     if unscored:
-        problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
+        run.problems.append(f"{unscored} convocatorias sin evaluar; se reintentará.")
     print(f"Scored {checked} calls, {unscored} could not be scored")
+    return checked, stopped
 
-    if not args.dry_run:
-        history.save()  # straight away, because the scores were paid for
-    reader = Reader()
-    with budget.holding(SHARE_OF_BUDGET):
-        unread = rules.read_waiting(client, budget, profile, history, today, current, reader)
-    if monthly and unread:
-        problems.append(f"Quedan {unread} convocatorias prometedoras con las bases por leer.")
-    if monthly:
-        problems += rules.nearly(history, current, today)
 
-    if not args.dry_run:
-        history.save()  # before sending, so a failed send doesn't pay for the scores again
-        team.add_new(
-            [e for e in history.entries.values() if e.settings == current],
-            today,
+def read_rules(run: Run, reader: Reader) -> None:
+    """Score again, from their official rules, the calls whose summary looked good."""
+    with run.budget.holding(SHARE_OF_BUDGET):
+        unread = rules.read_waiting(
+            run.client, run.budget, run.who.text, run.history, run.today, run.current, reader
         )
-        team.save()
-    problems += team.problems
+    if run.monthly and unread:
+        run.problems.append(f"Quedan {unread} convocatorias prometedoras con las bases por leer.")
+    if run.monthly:
+        run.problems += rules.nearly(run.history, run.current, run.today)
 
+
+def choose_due(run: Run, team: Feedback) -> list[Entry]:
+    """The calls to send now, best first."""
+    history, current, today = run.history, run.current, run.today
     # A new edition of a grant that came too late is always sent, and straight away.
     asked = {a.id for a in team.answers.values() if editions.wanted_again(a.reason)}
     watched = [e for e in history.entries.values() if e.too_late or e.id in asked]
@@ -214,14 +263,22 @@ def main() -> None:
         entry
         for entry in history.waiting(current, 0, today)
         if entry.id in reopened
-        or (entry.score >= scoring.MIN_SCORE and (monthly or cannot_wait(entry, today)))
+        or (entry.score >= scoring.MIN_SCORE and (run.monthly or cannot_wait(entry, today)))
     ]
     # Best first, in case the limit is reached on the way.
     due.sort(key=lambda e: (e.id not in reopened, -e.score, soonest_first(e.call)))
-    del due[MAX_PROPOSALS * (timing.weeks_covered(history.last_digest, today) if monthly else 1) :]
+    weeks = timing.weeks_covered(history.last_digest, today) if run.monthly else 1
+    del due[MAX_PROPOSALS * weeks :]
+    return due
+
+
+def explain_and_send(
+    run: Run, due: list[Entry], team: Feedback, funders: discover.Funders, reader: Reader
+) -> None:
+    args, budget, history, today = run.args, run.budget, run.history, run.today
     guides = Guides(args.data)
     without = guides.write_missing(
-        client, budget, profile, [e.call for e in due], today, current, reader
+        run.client, budget, run.who.text, [e.call for e in due], today, run.current, reader
     )
     print(f"Details: {len(due) - without} of {len(due)} calls to send have them")
     if not args.dry_run:
@@ -229,38 +286,66 @@ def main() -> None:
 
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
     # Not in a dry run, which would pay for the search and then forget what it found.
-    if monthly and not args.dry_run and funders.search_is_due(today):
-        extra = Budget(search_limit)
-        problems += funders.search(client, extra, profile, today)
+    if run.monthly and not args.dry_run and funders.search_is_due(today):
+        extra = Budget(run.search_limit)
+        run.problems += funders.search(run.client, extra, run.who.text, today)
         usage += f". Búsqueda de fundaciones: ${extra.spent:.2f} de ${extra.limit:.2f}"
         funders.save()  # before sending, for the same reason as the history
-    suggestions = funders.unsent() if monthly else []
+    suggestions = funders.unsent() if run.monthly else []
     print(usage)  # amounts only
     footer = "\n".join(filter(None, [team.summary(), usage]))
     messages = telegram.build_messages(
         [(entry.call, entry.verdict) for entry in due],
-        problems,
+        run.problems,
         footer,
-        monthly,
-        {entry.id: guide for entry in due if (guide := guides.get(entry.id, current))},
+        run.monthly,
+        {entry.id: guide for entry in due if (guide := guides.get(entry.id, run.current))},
         suggestions,
     )
     if args.dry_run:
         print("\n\n".join(messages))
         return
-    if monthly or due or problems:
-        telegram.send(token, chat_id, messages)
+    if run.monthly or due or run.problems:
+        telegram.send(run.token, run.chat_id, messages)
         for entry in due:
             entry.sent = today.isoformat()
-        if monthly:
+        if run.monthly:
             history.last_digest = today
         history.save()
         for row in suggestions:
             row.sent = today.isoformat()
         funders.save()
-        print("Digest sent" if monthly else "Notice sent")
+        print("Digest sent" if run.monthly else "Notice sent")
     else:
         print("Nothing that can't wait for the monthly digest")
+
+
+def main() -> None:
+    run = start()
+    funders = discover.Funders(run.args.data)
+    calls = collect(run, funders)
+
+    # Shown to the model as examples for new calls. It isn't in the fingerprint, so a comment
+    # never pays for old calls again.
+    team = Feedback(run.args.data)
+    team.load()
+    checked, stopped = score(run, calls, team.prompt())
+    if not run.args.dry_run:
+        run.history.save()  # straight away, because the scores were paid for
+
+    reader = Reader()
+    read_rules(run, reader)
+    if not run.args.dry_run:
+        run.history.save()  # before sending, so a failed send doesn't pay for the scores again
+        team.add_new(
+            [e for e in run.history.entries.values() if e.settings == run.current],
+            run.today,
+        )
+        team.save()
+    run.problems += team.problems
+
+    due = choose_due(run, team)
+    explain_and_send(run, due, team, funders, reader)
     if stopped and not checked and not due:
         sys.exit("No call could be scored.")
 
