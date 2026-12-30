@@ -89,7 +89,7 @@ flowchart LR
     code -- checked out at run time --> job
     secrets --> job
     job <--> data
-    job --> mail
+    job -. "association's copy only" .-> mail
     job --> claude["Claude API"]
     job --> chat["Telegram"]
     job <-- short-lived token, no stored key --> sheets["Google Sheets"]
@@ -105,11 +105,20 @@ The association's copy starts from [`deploy/digest.yml`](deploy/digest.yml) and 
 
 - **Email:** after a digest, a script turns what was just sent into a GitHub issue, which GitHub
   emails. It compares the new history with the last committed one, and words the details with the
-  same code as Telegram (`guide.sections`).
+  same code as Telegram (`guide.sections`). It also lists any new funders suggested.
 - **Feedback sheet upkeep:** manual, free runs that test the connection or import earlier answers.
+- **Search words:** its own list, in `SEARCH_WORDS`.
 
-The private side therefore relies on `history.csv`, `guides.json` and `guide.sections`. A change to
-any of them here has to be checked there.
+Its workflow and scripts depend on this repository, and no test here covers them. Check them when
+changing any of these:
+
+- **How it is run:** `requirements.txt`, the `--data` and `--digest` options, and the names of the
+  environment variables.
+- **Files it reads:** `history.csv`, `guides.json`, `funders.csv` and `last_digest.txt`, including
+  their column and field names.
+- **Code it imports:** `guide.Guide` and `guide.sections`.
+- **Feedback sheet:** the `ID`, `Decisión` and `Por qué` columns, and the answers `sí`, `quizás`
+  and `no`.
 
 ## Design decisions
 
@@ -128,6 +137,7 @@ any of them here has to be checked there.
 | Module in `grant_digest/` | Responsibility |
 |---|---|
 | `__main__.py` | Runs one check from collection to sending |
+| `models.py` | A funding call, in the same shape for every source |
 | `profile.py` | Search settings and free filters read from the profile |
 | `bdns.py`, `eu.py` | Portal clients, with retries and paging |
 | `prefilter.py` | Title rules that drop calls before scoring |
