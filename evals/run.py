@@ -41,6 +41,8 @@ BASELINE_WORDS = re.compile(
 
 @dataclass
 class Result:
+    """How one model, or the baseline, did on the labelled calls."""
+
     name: str
     sent: list[list[bool]]  # one list of decisions per run
     cost: float | None = None  # USD per 100 calls
@@ -50,24 +52,33 @@ class Result:
 
 
 def load_cases() -> list[dict]:
+    """Return the labelled calls of calls.jsonl."""
     lines = (HERE / "calls.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines]
 
 
 def to_call(case: dict) -> Call:
+    """Build a Call from a labelled case."""
     return Call(**{k: case[k] for k in ("id", "source", "title", "link", "deadline", "details")})
 
 
 def run_baseline(cases: list[dict]) -> Result:
+    """Choose calls by keywords in their title, without a model."""
     return Result("Keyword baseline", [[bool(BASELINE_WORDS.search(c["title"])) for c in cases]])
 
 
 def run_model(
     client: anthropic.Anthropic, budget: Budget, model: str, cases: list[dict], runs: int
 ) -> Result:
+    """Score every labelled call with a model, ``runs`` times."""
     profile = PROFILE.read_text(encoding="utf-8")
 
     def decide(case: dict) -> tuple[bool | None, float, float, str]:
+        """Score one case.
+
+        Return whether to send it (None if unusable), its cost in USD,
+        the seconds taken and the reason.
+        """
         started = time.perf_counter()
         try:
             reply = scoring.ask(
@@ -97,11 +108,15 @@ def run_model(
 
 
 def majority(sent: list[list[bool]]) -> list[bool]:
+    """Return the decision that most runs made for each call."""
     return [sum(votes) * 2 > len(votes) for votes in zip(*sent, strict=True)]
 
 
 def interval(hits: int, total: int) -> str:
-    """A share with its 95% Wilson interval, because the set is small."""
+    """Format a share with its 95% Wilson interval.
+
+    The interval matters because the set of calls is small.
+    """
     if not total:
         return "n/a"
     z, p = 1.96, hits / total
@@ -111,6 +126,7 @@ def interval(hits: int, total: int) -> str:
 
 
 def report(results: list[Result], cases: list[dict]) -> str:
+    """Return the comparison table and each system's mistakes."""
     wanted = [c["should_send"] for c in cases]
     lines = [
         f"{len(cases)} calls, {sum(wanted)} of them worth sending. 95% intervals in brackets.",
@@ -141,7 +157,10 @@ def report(results: list[Result], cases: list[dict]) -> str:
 
 
 def save_for_people(path: Path, graded: dict[str, list[judge.Graded]], cases: list[dict]) -> None:
-    """A sheet for a person to grade. Hide the last two columns, the judge's grades, first."""
+    """Write a sheet for a person to grade.
+
+    Hide the last two columns, the judge's grades, before grading.
+    """
     by_id = {c["id"]: c for c in cases}
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=judge.SHEET_COLUMNS)
@@ -166,6 +185,7 @@ def save_for_people(path: Path, graded: dict[str, list[judge.Graded]], cases: li
 
 
 def evaluate(args: argparse.Namespace, budget: Budget) -> None:
+    """Run the evaluation that the options ask for and print it."""
     cases = load_cases()
     results = [run_baseline(cases)]
     if args.models:
@@ -191,6 +211,7 @@ def evaluate(args: argparse.Namespace, budget: Budget) -> None:
 
 
 def main() -> None:
+    """Parse the options and run the evaluation within its budget."""
     parser = argparse.ArgumentParser(prog="evals.run")
     parser.add_argument("--models", nargs="*", default=[scoring.MODEL], choices=sorted(PRICES))
     parser.add_argument("--runs", type=int, default=3, help="repeats per model")

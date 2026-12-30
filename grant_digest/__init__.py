@@ -1,1 +1,1 @@
-"""Weekly check of Spanish and EU funding calls, with a monthly digest sent to Telegram."""
+"""Check Spanish and EU funding calls weekly, digest them monthly."""

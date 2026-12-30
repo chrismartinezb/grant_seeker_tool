@@ -1,3 +1,8 @@
+"""Test the portals, the whole run, timing and messages.
+
+The fixture and helpers here are shared with other test modules.
+"""
+
 import sys
 from datetime import date
 
@@ -32,6 +37,7 @@ OPEN = {
 
 
 def call(n=1, title="Clima", deadline="2027-06-30"):
+    """Build a small EU call for the tests."""
     return Call(f"eu:{n}", "UE", title, "https://example.org/a?b=1&c=2", deadline)
 
 
@@ -49,16 +55,19 @@ def call(n=1, title="Clima", deadline="2027-06-30"):
     ],
 )
 def test_bdns_filter(change, reason):
+    """Check which BDNS calls are rejected, and why."""
     assert bdns.rejection_reason(OPEN | change, TODAY) == reason
 
 
 def _response(data):
+    """Fake a successful HTTP response that returns ``data``."""
     from types import SimpleNamespace
 
     return SimpleNamespace(raise_for_status=lambda: None, json=lambda: data)
 
 
 def test_bdns_always_searches_the_fixed_topics_too(monkeypatch):
+    """Check that the fixed searches run besides the profile's words."""
     seen_queries = []
 
     def fake_get(url, params, timeout):
@@ -73,6 +82,7 @@ def test_bdns_always_searches_the_fixed_topics_too(monkeypatch):
 
 
 def test_bdns_get_retries_once_then_succeeds(monkeypatch):
+    """Check that one connection error is retried."""
     attempts = {"n": 0}
 
     def flaky(url, params, timeout):
@@ -88,6 +98,7 @@ def test_bdns_get_retries_once_then_succeeds(monkeypatch):
 
 
 def test_bdns_waits_longer_before_retrying_after_a_rate_limit(monkeypatch):
+    """Check that a 429 answer is waited out longer than other errors."""
     attempts = {"n": 0}
     waited = []
 
@@ -106,6 +117,7 @@ def test_bdns_waits_longer_before_retrying_after_a_rate_limit(monkeypatch):
 
 
 def test_bdns_get_gives_up_after_one_retry(monkeypatch):
+    """Check that a lasting connection error is raised."""
     def always_fails(url, params, timeout):
         raise requests.ConnectionError
 
@@ -116,6 +128,7 @@ def test_bdns_get_gives_up_after_one_retry(monkeypatch):
 
 
 def test_bulletin_date_is_read_from_a_bocm_link():
+    """Check that the publication date comes from the BOCM link."""
     detail = {
         "anuncios": [
             {
@@ -130,6 +143,7 @@ def test_bulletin_date_is_read_from_a_bocm_link():
 
 
 def test_to_call_appends_the_bulletin_date_only_for_text_only_deadlines():
+    """Check when the BOCM date is added to a deadline."""
     base = {
         "descripcion": "X",
         "fechaFinSolicitud": None,
@@ -147,6 +161,7 @@ def test_to_call_appends_the_bulletin_date_only_for_text_only_deadlines():
 
 
 def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
+    """Check that rejected and seen BDNS calls are left out."""
     monkeypatch.setattr(bdns, "search_ids", lambda today, keywords, applicants: ["1", "2", "3"])
     details = {
         "1": OPEN | {"descripcion": "A"},
@@ -159,6 +174,7 @@ def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
 
 
 def test_eu_uses_next_deadline_and_drops_past_calls():
+    """Check which cut-off date an EU call gets."""
     def result(*dates):
         return {"metadata": {"identifier": ["LIFE-X"], "title": ["T"], "deadlineDate": list(dates)}}
 
@@ -169,11 +185,13 @@ def test_eu_uses_next_deadline_and_drops_past_calls():
 
 
 def test_eu_falls_back_to_the_call_title():
+    """Check the title of a topic that only repeats its identifier."""
     metadata = {"identifier": ["X"], "title": ["X"], "callTitle": ["Real title"], "deadlineDate": ["2027-01-01"]}
     assert eu.to_call({"metadata": metadata}, TODAY).title == "Real title"
 
 
 def test_horizon_calls_are_dropped_before_scoring(monkeypatch):
+    """Check that DROP_HORIZON controls Horizon topics."""
     def result(type_of_action):
         return {
             "metadata": {
@@ -191,6 +209,7 @@ def test_horizon_calls_are_dropped_before_scoring(monkeypatch):
 
 
 def test_pass_through_search_stops_at_an_empty_page(monkeypatch):
+    """Check that the search stops at a page that isn't full."""
     pages = [[{"a": 1}] * eu.PAGE_SIZE, [{"a": 2}] * eu.PAGE_SIZE, []]
     requested = []
 
@@ -207,6 +226,7 @@ def test_pass_through_search_stops_at_an_empty_page(monkeypatch):
 
 
 def test_pass_through_search_has_a_safety_cap_on_pages(monkeypatch):
+    """Check that the search can't loop forever."""
     requested = []
 
     def always_full_page(url, params, files, timeout):
@@ -221,6 +241,7 @@ def test_pass_through_search_has_a_safety_cap_on_pages(monkeypatch):
 
 
 def test_pass_through_call_uses_reference_and_strips_html():
+    """Check the id, text and length of a pass-through grant."""
     metadata = {
         "REFERENCE": ["82COMPETITIVE_CALLen"],
         "identifier": ["SHARED-BY-SEVERAL-CALLS"],
@@ -242,6 +263,7 @@ def test_pass_through_call_uses_reference_and_strips_html():
 
 
 def test_pass_through_call_drops_missing_reference_and_past_deadlines():
+    """Check which pass-through grants are dropped."""
     no_reference = {"metadata": {"deadlineDate": ["2027-01-01"]}}
     assert eu.to_pass_through_call(no_reference, TODAY) is None
     past = {"metadata": {"REFERENCE": ["R"], "deadlineDate": ["2020-01-01"]}}
@@ -249,6 +271,7 @@ def test_pass_through_call_drops_missing_reference_and_past_deadlines():
 
 
 def test_fetch_pass_through_grants_dedupes_by_reference_and_filters_seen(monkeypatch):
+    """Check that each grant comes once and seen ones don't."""
     def fake_search():
         return [
             {"metadata": {"REFERENCE": ["R1"], "callTitle": ["A"], "deadlineDate": ["2027-01-01"]}, "url": "u1"},
@@ -262,6 +285,7 @@ def test_fetch_pass_through_grants_dedupes_by_reference_and_filters_seen(monkeyp
 
 
 def test_messages_are_escaped_ranked_and_split():
+    """Check that messages are safe HTML, ranked and within limits."""
     matches = [(call(n, "<b>&" + "x" * 290), Verdict(score=3 + n % 3, reason="r" * 400)) for n in range(20)]
     messages = telegram.build_messages(matches, [])
     assert len(messages) > 1
@@ -272,6 +296,7 @@ def test_messages_are_escaped_ranked_and_split():
 
 
 def test_telegram_errors_never_contain_the_token(monkeypatch):
+    """Check that a failed send can't leak the bot's token."""
     def fail(url, **_):
         raise requests.ConnectionError(f"failed: {url}")
 
@@ -286,7 +311,10 @@ PAYS = "La ayuda cubre la totalidad de los gastos del proyecto"
 
 
 def reading(**changes):
-    """What the model answers about the official rules, all good unless changed."""
+    """Fake the model's answer about the official rules.
+
+    Everything is good unless ``changes`` says otherwise.
+    """
     unknown = rules.Fact(text="", quote="")
     answer = dict.fromkeys(("advance", "fees", "age", "partners", "amount", "closes"), unknown)
     answer |= {
@@ -300,7 +328,10 @@ def reading(**changes):
 
 @pytest.fixture
 def run(monkeypatch, tmp_path):
-    """Run the whole program with fake portals, scoring and Telegram."""
+    """Set up a whole run with fake portals, scoring and Telegram.
+
+    Return the data folder, the list of sent messages and monkeypatch.
+    """
     path, sent = tmp_path / "private", []
 
     def broken(today, seen, who):
@@ -327,7 +358,7 @@ def run(monkeypatch, tmp_path):
 
 
 def on(monkeypatch, year, month, day):
-    """Run as if today were this date."""
+    """Make the program run as if today were this date."""
 
     class Today(date):
         @classmethod
@@ -338,7 +369,7 @@ def on(monkeypatch, year, month, day):
 
 
 def only(monkeypatch, *calls):
-    """Make one healthy source that offers these calls, all of them a good fit."""
+    """Make one healthy source offer these calls, all a good fit."""
     monkeypatch.setattr(
         cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in calls if c.id not in seen]}
     )
@@ -346,6 +377,7 @@ def only(monkeypatch, *calls):
 
 
 def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
+    """Check a run with a failing portal and an unscored call."""
     path, sent, monkeypatch = run
     on(monkeypatch, 2027, 1, 4)
     cli.main()
@@ -359,6 +391,7 @@ def test_run_reports_failures_and_keeps_a_dated_history(run, capsys):
 
 
 def test_a_weekly_run_only_sends_what_cannot_wait(run):
+    """Check what weekly and monthly runs send."""
     path, sent, monkeypatch = run
     only(monkeypatch)
     on(monkeypatch, 2027, 1, 4)
@@ -384,6 +417,7 @@ def test_a_weekly_run_only_sends_what_cannot_wait(run):
 
 
 def test_the_digest_leaves_out_calls_that_closed_meanwhile(run):
+    """Check that a late digest drops the closed calls."""
     _, sent, monkeypatch = run
     on(monkeypatch, 2027, 1, 4)
     only(monkeypatch, call(1, "CLOSED", "2027-01-20"), call(2, "OPEN"))
@@ -402,6 +436,7 @@ def test_the_digest_leaves_out_calls_that_closed_meanwhile(run):
 
 
 def test_failed_send_keeps_the_scores_and_sends_next_time(run):
+    """Check that nothing is lost or marked sent if sending fails."""
     path, sent, monkeypatch = run
 
     def fail(*_):
@@ -427,10 +462,12 @@ def test_failed_send_keeps_the_scores_and_sends_next_time(run):
     ],
 )
 def test_one_digest_a_month(last, today, due):
+    """Check when the monthly digest is due."""
     assert timing.digest_is_due(last, today) == due
 
 
 def test_time_to_apply_is_counted_from_the_next_digest():
+    """Check the limit between waiting and sending now."""
     today = date(2027, 1, 11)
     assert timing.next_digest(today) == date(2027, 2, 1)
     assert timing.cannot_wait(call(deadline="2027-02-21"), today)
@@ -438,6 +475,7 @@ def test_time_to_apply_is_counted_from_the_next_digest():
 
 
 def test_titles_cannot_become_spreadsheet_formulas(tmp_path):
+    """Check that saved titles are safe to open in a spreadsheet."""
     history = History(tmp_path)
     history.record(call(1, '=HYPERLINK("x")'), Verdict(score=7, reason="a,\n\"b\""), TODAY, "s")
     history.save()
@@ -450,6 +488,7 @@ def test_titles_cannot_become_spreadsheet_formulas(tmp_path):
 
 
 def test_dry_run_is_refused_in_github_actions(run):
+    """Check that private results can't reach a public log."""
     _, sent, monkeypatch = run
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--dry-run"])

@@ -65,10 +65,11 @@ KEYWORDS = [
 
 
 def _get(url: str, params: dict) -> dict:
-    """A GET with a timeout and retries, since a single bad call shouldn't fail the whole source.
+    """Get JSON from a URL, with a timeout and retries.
 
-    BDNS answers 429 when several threads ask at once, and can keep doing so for a while, so
-    a rate limit is waited out for longer each time.
+    A single bad request shouldn't fail the whole source. BDNS answers
+    429 when several threads ask at once, and can keep doing so for a
+    while, so a rate limit is waited out for longer each time.
     """
     for attempt in range(ATTEMPTS):
         try:
@@ -84,6 +85,11 @@ def _get(url: str, params: dict) -> dict:
 
 
 def beneficiary_codes(applicants: tuple[str, ...]) -> str:
+    """Return the portal's beneficiary codes for these applicants.
+
+    The code for an unspecified beneficiary is always included. The
+    result is comma-separated, as the search API expects.
+    """
     codes = {code for kind in applicants for code in APPLICANTS[kind].split(",")}
     return ",".join(sorted(codes | {UNSPECIFIED}))
 
@@ -91,10 +97,17 @@ def beneficiary_codes(applicants: tuple[str, ...]) -> str:
 def search_ids(
     today: date, keywords: list[str], applicants: tuple[str, ...] = (ASSOCIATION,)
 ) -> list[str]:
+    """Return the numbers of recent calls that match any search.
+
+    Search each keyword and each of FIXED_SEARCHES, for calls received
+    in the last LOOKBACK_DAYS. Each number appears once, in the order
+    found.
+    """
     since = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%d/%m/%Y")
     queries = [(keyword, 2) for keyword in keywords] + FIXED_SEARCHES
 
     def fetch(query: tuple[str, int]) -> dict:
+        """Run one search, given as a phrase and a search type."""
         phrase, kind = query
         return _get(
             f"{API}/convocatorias/busqueda",
@@ -121,11 +134,15 @@ def search_ids(
 
 
 def fetch_detail(number: str) -> dict:
+    """Return everything the portal says about one call."""
     return _get(f"{API}/convocatorias", {"vpd": "GE", "numConv": number})
 
 
 def bulletin_date(detail: dict) -> str | None:
-    """The publication date found in a BOCM link, if the call has one."""
+    """Return the publication date found in a BOCM link.
+
+    Return None if the call has no such link.
+    """
     for notice in detail.get("anuncios") or []:
         if "BOCM" in (notice.get("desDiarioOficial") or ""):
             found = BOCM_DATE.search(notice.get("url") or "")
@@ -135,6 +152,7 @@ def bulletin_date(detail: dict) -> str | None:
 
 
 def _parse_date(value: str | None) -> date | None:
+    """Return the date at the start of an ISO string, or None."""
     try:
         return date.fromisoformat((value or "")[:10])
     except ValueError:
@@ -144,7 +162,10 @@ def _parse_date(value: str | None) -> date | None:
 def rejection_reason(
     detail: dict, today: date, applicants: tuple[str, ...] = (ASSOCIATION,)
 ) -> str | None:
-    """Why this call can't be applied for, or None if it should be scored."""
+    """Tell why this call can't be applied for.
+
+    Return None if it should be scored.
+    """
     kind = (detail.get("tipoConvocatoria") or "").lower()
     if any(word in kind for word in ("directa", "nominativa", "instrumental")):
         return "not competitive"
@@ -169,7 +190,13 @@ def rejection_reason(
 
 
 def to_call(number: str, detail: dict) -> Call:
+    """Build a Call from the portal's details of one call.
+
+    If the deadline is only given as text, add the date of its BOCM
+    notice when there is one.
+    """
     def names(key: str) -> str:
+        """Join the descriptions of the items listed under ``key``."""
         return ", ".join(x.get("descripcion") or "" for x in detail.get(key) or [])
 
     body = detail.get("organo") or {}
@@ -204,6 +231,11 @@ def fetch_open_calls(
     keywords: list[str],
     applicants: tuple[str, ...] = (ASSOCIATION,),
 ) -> list[Call]:
+    """Return the new calls that the applicants could apply for.
+
+    Calls whose id is in ``seen`` are skipped before their details are
+    downloaded.
+    """
     numbers = [n for n in search_ids(today, keywords, applicants) if f"bdns:{n}" not in seen]
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         details = pool.map(fetch_detail, numbers)

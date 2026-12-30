@@ -1,3 +1,5 @@
+"""Test concurrent scoring and the cleaning of reasons."""
+
 import anthropic
 import pytest
 
@@ -7,11 +9,13 @@ from tests.test_digest import TODAY, call  # noqa: F401
 
 
 def test_rules_cover_the_new_cases():
+    """Check that the scoring rules name the special cases."""
     for phrase in ("local associations", "District grants", "country or region"):
         assert phrase in scoring.RULES
 
 
 def test_score_all_keeps_order_and_reports_each_outcome(monkeypatch):
+    """Check the outcomes of good, unusable and failed calls."""
     def score(client, budget, profile, found, today, feedback=""):
         if found.id == "eu:1":
             return scoring.Verdict(score=9, reason="a")
@@ -28,6 +32,7 @@ def test_score_all_keeps_order_and_reports_each_outcome(monkeypatch):
 
 
 def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch):
+    """Check that a call over the limit is tried again."""
     import threading
 
     one_tried = threading.Event()
@@ -52,6 +57,7 @@ def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch)
 
 
 def test_score_all_does_not_deadlock_when_every_worker_hits_the_limit_at_once(monkeypatch):
+    """Check that the workers all give up instead of waiting."""
     def always_limited(client, budget, profile, found, today, feedback=""):
         raise LimitReached("x")
 
@@ -63,6 +69,7 @@ def test_score_all_does_not_deadlock_when_every_worker_hits_the_limit_at_once(mo
 
 
 def test_score_all_handles_fewer_calls_than_workers():
+    """Check scoring with no calls at all."""
     outcomes, stopped = scoring.score_all(object(), Budget(1), "profile", [], TODAY, max_workers=6)
     assert outcomes == []
     assert stopped is None
@@ -72,6 +79,7 @@ def test_score_all_handles_fewer_calls_than_workers():
     "leftover", ["</br>", "”}, ", "'}", "*", "ответ", "\u200b", "}, score adjusted to reflect"]
 )
 def test_text_left_over_after_the_reason_is_dropped(leftover):
+    """Check that stray characters are removed."""
     reason = "Es para centros escolares, no para asociaciones."
     assert scoring.Verdict(score=1, reason=reason + leftover).reason == reason
 
@@ -85,4 +93,5 @@ def test_text_left_over_after_the_reason_is_dropped(leftover):
     ],
 )
 def test_normal_reasons_are_left_alone(reason):
+    """Check that the cleaning keeps good text."""
     assert scoring.Verdict(score=1, reason=reason).reason == reason

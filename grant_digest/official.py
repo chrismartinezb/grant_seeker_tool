@@ -48,41 +48,56 @@ EU_FIELDS = {
 
 @dataclass(frozen=True)
 class Official:
+    """The official text of a call, as far as it could be read."""
+
     text: str = ""
     apply_link: str = ""  # the funder's own online office, when the portal gives it
     whole: bool = True  # False when some of the official text could not be read
 
 
 def _cut(text: str) -> tuple[str, bool]:
+    """Cut the text to MAX_LENGTH and tell whether all of it fit."""
     return text[:MAX_LENGTH], len(text) <= MAX_LENGTH
 
 
 def _tidy(text: str) -> str:
+    """Collapse extra spaces and drop empty lines."""
     lines = (" ".join(line.split()) for line in text.splitlines())
     return "\n".join(line for line in lines if line)
 
 
 def _without_page_stamps(text: str) -> str:
-    """Drop signature stamps, headers and footers, which PDFs repeat on every page."""
+    """Drop the lines that a PDF repeats on many pages.
+
+    These are signature stamps, headers and footers.
+    """
     lines = text.splitlines()
     times = Counter(lines)
     return "\n".join(line for line in lines if times[line] <= MAX_REPEATS)
 
 
 def _html_text(value: str) -> str:
-    """Plain text that keeps where each link goes, as that is often the way to apply."""
+    """Turn HTML into plain text that keeps where each link goes.
+
+    That is often the way to apply.
+    """
     value = LINK.sub(r"\2 (\1)", value)
     value = eu.HTML_TAG.sub(" ", BLOCK_END.sub("\n", value))
     return _tidy(html.unescape(value))
 
 
 def web_link(value: object) -> str:
+    """Return the value if it is a plain web address, else ""."""
     link = str(value or "").strip()
     return link if re.fullmatch(r"https?://[^\s\"<>]+", link) else ""
 
 
 def _pdf_text(url: str, params: dict | None = None) -> tuple[str, bool]:
-    """The text of one PDF, and whether all of it could be read. A scan has no text."""
+    """Return the text of one PDF and whether it is all of it.
+
+    A scan has no text. A file that is too big, broken or not a PDF
+    gives ("", False).
+    """
     with requests.get(url, params=params, timeout=60, stream=True, allow_redirects=False) as response:
         response.raise_for_status()
         content = bytearray()
@@ -101,6 +116,7 @@ def _pdf_text(url: str, params: dict | None = None) -> tuple[str, bool]:
 
 
 def _main_text_first(document: dict) -> int:
+    """Return a sort key: Spanish text first, annexes last."""
     kind = (document.get("descripcion") or "").casefold()  # chosen from a list by the funder
     if "castellano" in kind or "español" in kind:
         return 0
@@ -108,6 +124,10 @@ def _main_text_first(document: dict) -> int:
 
 
 def from_bdns(number: str) -> Official:
+    """Return the official text of a BDNS call.
+
+    It joins the portal's summary, its notices and its PDF documents.
+    """
     detail = bdns.fetch_detail(number)
     call = bdns.to_call(number, detail)
     parts = [
@@ -133,6 +153,7 @@ def from_bdns(number: str) -> Official:
 
 
 def _eu_text(metadata: dict) -> str:
+    """Join the fields that the EU portal shows about a call."""
     parts: list[str] = []
     for key, label in EU_FIELDS.items():
         value = eu._first(metadata, key)
@@ -152,6 +173,11 @@ def _eu_text(metadata: dict) -> str:
 
 
 def _eu_call_document(conditions: str) -> tuple[str, bool]:
+    """Read the call document linked from a topic's conditions.
+
+    Return its text and whether it is all of it, or ("", False) if there
+    is no such link or it can't be read.
+    """
     link = CALL_DOCUMENT.search(conditions)
     if not link or ".." in link[0]:
         return "", False
@@ -162,13 +188,18 @@ def _eu_call_document(conditions: str) -> tuple[str, bool]:
 
 
 class Reader:
-    """Reads official texts. The EU portal is searched once for all the calls of a run."""
+    """Read official texts, from whichever source a call has.
+
+    The EU portal is searched once for all the calls of a run.
+    """
 
     def __init__(self) -> None:
+        """Start with nothing read."""
         self._eu: dict[str, dict] | None = None
         self._texts: dict[str, Official] = {}  # read twice: to score a call and to explain it
 
     def _eu_calls(self) -> dict[str, dict]:
+        """Return the metadata of every EU call, searching once."""
         if self._eu is None:
             found: dict[str, dict] = {}
             for result in eu.search():
@@ -181,12 +212,18 @@ class Reader:
         return self._eu
 
     def read(self, call_id: str, link: str = "") -> Official:
-        """Raises RequestException, ValueError or KeyError if the portal can't be read."""
+        """Return the official text of a call, reading it once.
+
+        ``link`` is needed only for calls found on watched pages. Raise
+        RequestException, ValueError or KeyError if the source can't be
+        read.
+        """
         if call_id not in self._texts:
             self._texts[call_id] = self._read(call_id, link)
         return self._texts[call_id]
 
     def _read(self, call_id: str, link: str) -> Official:
+        """Read the official text from the source named in the id."""
         source, _, number = call_id.partition(":")
         if source == "bdns":
             return from_bdns(number)

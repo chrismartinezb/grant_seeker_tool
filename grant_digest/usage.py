@@ -30,15 +30,20 @@ SCHEMA_TOKENS = 1500  # allowance for the output format the API adds to the prom
 
 
 class LimitReached(RuntimeError):
-    pass
+    """A paid request could pass the spending limit."""
 
 
 def cost(model: str, input_tokens: int, output_tokens: int) -> float:
+    """Return the price in USD of the input and output tokens."""
     price_in, price_out = PRICES[model]
     return (input_tokens * price_in + output_tokens * price_out) / 1e6
 
 
 def cost_of(model: str, usage: Usage) -> float:
+    """Return the price in USD of a reply, from its usage.
+
+    It includes cached tokens and web searches.
+    """
     written = getattr(usage, "cache_creation_input_tokens", None) or 0
     read = getattr(usage, "cache_read_input_tokens", None) or 0
     price_in, _ = PRICES[model]
@@ -49,6 +54,11 @@ def cost_of(model: str, usage: Usage) -> float:
 
 
 def limit_from_env() -> float:
+    """Return the spending limit of one run.
+
+    It is read from MAX_USD_PER_RUN, or DEFAULT_LIMIT_USD if unset. Exit
+    if the value isn't a number above 0.
+    """
     text = os.environ.get("MAX_USD_PER_RUN", "").strip()
     if not text:
         return DEFAULT_LIMIT_USD
@@ -66,6 +76,10 @@ class Budget:
     """
 
     def __init__(self, limit: float) -> None:
+        """Start an empty budget of ``limit`` USD.
+
+        Raise ValueError unless the limit is a finite number above 0.
+        """
         if not (math.isfinite(limit) and limit > 0):  # comparing with nan never stops
             raise ValueError("the limit must be a number above 0")
         self.limit = limit
@@ -76,7 +90,10 @@ class Budget:
 
     @contextmanager
     def holding(self, share: float) -> Iterator[None]:
-        """Keep a share of the limit out of reach for a while, for what has to run later."""
+        """Keep a share of the limit out of reach for a while.
+
+        This saves money for what has to run later.
+        """
         amount = self.limit * share
         with self._lock:
             self._reserved += amount
@@ -89,6 +106,11 @@ class Budget:
     def parse(
         self, client: anthropic.Anthropic, *, model: str, max_tokens: int, **request
     ) -> ParsedMessage[Any]:
+        """Make a structured request within the limit.
+
+        The worst-case cost is set aside before the request. Raise
+        LimitReached if it doesn't fit.
+        """
         # A token is at least one byte, so the byte count can't be too low.
         prompt = json.dumps([request["system"], request["messages"]], ensure_ascii=False)
         most = (len(prompt.encode()) + SCHEMA_TOKENS) * CACHE_WRITE
@@ -115,9 +137,11 @@ class Budget:
     def search(
         self, client: anthropic.Anthropic, allowance: float, *, model: str, **request
     ) -> Message:
-        """A call that searches the web. What it finds is billed too, and has no known limit.
+        """Make a request that searches the web.
 
-        So the allowance is an estimate, and one call can pass the limit by what it costs above it.
+        What it finds is billed too, and has no known limit. So
+        ``allowance`` is an estimate, and one call can pass the limit by
+        what it costs above it.
         """
         with self._lock:
             if self.spent + self._reserved + allowance > self.limit:

@@ -17,6 +17,8 @@ PREFIX = "private:"
 
 @dataclass(frozen=True)
 class Funder:
+    """One entry of the hand-kept list of funders."""
+
     slug: str  # used to build the id under which the history remembers the funder
     name: str
     link: str
@@ -226,10 +228,16 @@ TRUSTED_FOR = timedelta(days=180)
 
 
 def outdated(funder: Funder, today: date) -> bool:
+    """Tell whether what is noted about the closing has expired."""
     return bool(funder.until) and today > date.fromisoformat(funder.until)
 
 
 def status(funder: Funder, today: date) -> str:
+    """Return whether to present the funder as open, in Spanish.
+
+    It says "Abierto" only if that was confirmed recently and isn't
+    outdated.
+    """
     recent = today - date.fromisoformat(funder.checked) <= TRUSTED_FOR
     if funder.confirmed_open and recent and not outdated(funder, today):
         return "Abierto"
@@ -237,25 +245,34 @@ def status(funder: Funder, today: date) -> str:
 
 
 def due_again(sent: str, today: date) -> bool:
-    """Counted from when it was sent, so a new calendar year alone doesn't repeat the list."""
+    """Tell whether a funder sent before should be sent again.
+
+    It is counted from when it was sent, so a new calendar year alone
+    doesn't repeat the list.
+    """
     return bool(sent) and today - date.fromisoformat(sent) >= REPEAT_AFTER
 
 
 def take_yearly_entries(entries: dict, funder_id: str) -> str:
-    """Remove a funder's entries saved under the old one-id-per-year scheme.
+    """Remove entries saved under the old one-id-per-year scheme.
 
-    Returns when it was last sent under them, or "", so that it isn't sent again.
+    Return when the funder was last sent under them, or "", so that it
+    isn't sent again.
     """
     old = [key for key in entries if key.startswith(f"{funder_id}:")]
     return max((entries.pop(key).sent for key in old), default="")
 
 
 def by_id(call_id: str) -> Funder | None:
+    """Return the funder with this call id, or None."""
     return next((f for f in FUNDERS if f"{PREFIX}{f.slug}" == call_id), None)
 
 
 def facts(call_id: str) -> str:
-    """Everything noted about a funder, as the text its details are written from."""
+    """Return everything noted about a funder, as text.
+
+    Its details are written from it. Raise KeyError for an unknown id.
+    """
     funder = by_id(call_id)
     if not funder:
         raise KeyError(call_id)
@@ -277,6 +294,7 @@ def facts(call_id: str) -> str:
 
 
 def to_call(funder: Funder, today: date) -> Call:
+    """Build a Call from a funder, with its status today."""
     if outdated(funder, today):
         deadline = "sin fecha confirmada"
     elif "Cerrado hasta" in funder.closes:  # `until` is then the day before it opens
@@ -295,7 +313,12 @@ def to_call(funder: Funder, today: date) -> Call:
 
 
 def to_score(entries: dict[str, Entry], settings: str, today: date) -> list[Call]:
-    """The funders to score: new ones, those checked again by a person, and those sent a year ago."""
+    """Return the funders to score.
+
+    They are the new ones, those checked again by a person, those scored
+    with other settings and those sent about a year ago. This also
+    updates the ``sent`` dates in ``entries`` and removes old-style ids.
+    """
     calls = []
     for funder in FUNDERS:
         call = to_call(funder, today)

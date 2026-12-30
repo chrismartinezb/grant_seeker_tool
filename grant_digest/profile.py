@@ -21,6 +21,8 @@ MAX_WORDS = 40  # each one is a separate, free search
 
 @dataclass(frozen=True)
 class Profile:
+    """The association's description and its search settings."""
+
     text: str  # everything that Claude reads
     words: tuple[str, ...] = tuple(bdns.KEYWORDS)
     applicants: tuple[str, ...] = (bdns.ASSOCIATION,)
@@ -28,7 +30,10 @@ class Profile:
     minimum: float = 0  # EUR; a whole call with less money than this is of no use
 
     def discards(self, call: Call) -> str:
-        """Why this call needs no AI to be ruled out, in Spanish, or "" if it does."""
+        """Tell why a call needs no AI to be ruled out.
+
+        Return the reason in Spanish, or "" if the call isn't ruled out.
+        """
         title = _bare(call.title)
         for words in self.unwanted:
             if _bare(words) in title:
@@ -39,18 +44,27 @@ class Profile:
 
 
 def _bare(text: str) -> str:
+    """Return the text without case, accents or extra spaces."""
     letters = unicodedata.normalize("NFD", text.casefold())
     return " ".join("".join(c for c in letters if not unicodedata.combining(c)).split())
 
 
 def split_words(text: str) -> tuple[str, ...]:
-    """One search per line or between commas, as line breaks can get lost when text is pasted."""
+    """Split search words written one per line or between commas.
+
+    Line breaks can get lost when text is pasted. At most MAX_WORDS are
+    kept.
+    """
     words = [word.strip(" \t-•*")[:80] for word in re.split(r"[\n,;]", text)]
     return tuple(word for word in words if word)[:MAX_WORDS]
 
 
 def read(text: str) -> Profile:
-    """Take the settings out. Without them, the whole profile is description."""
+    """Take the settings out of the profile's text.
+
+    Without them, the whole profile is description. Raise ValueError if
+    a setting can't be understood.
+    """
     text = unicodedata.normalize("NFC", text)
     headings = list(SECTION.finditer(text))
     if not headings:

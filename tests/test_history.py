@@ -1,3 +1,5 @@
+"""Test what the history remembers across changes."""
+
 from grant_digest import __main__ as cli
 from grant_digest import private_funders
 from grant_digest.state import History
@@ -5,6 +7,7 @@ from tests.test_digest import on, only, run  # noqa: F401  (run is a fixture)
 
 
 def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
+    """Check that a new profile rescores without resending."""
     path, sent, monkeypatch = run
     cli.main()
     before = History(path).entries["eu:1"].settings
@@ -23,7 +26,7 @@ def test_a_change_checks_every_call_again_once(run, capsys):  # noqa: F811
 
 
 def funder(monkeypatch):
-    """One funder in the hand-kept list, and no other source with anything new."""
+    """List one funder and offer nothing from other sources."""
     only(monkeypatch)
     listed = private_funders.Funder(
         slug="x", name="Fundación X", link="https://x.example", amount="", who="", opens="Continuo",
@@ -33,6 +36,7 @@ def funder(monkeypatch):
 
 
 def test_private_funders_are_not_resent_after_a_profile_change(run):  # noqa: F811
+    """Check that a rescored funder isn't sent again."""
     path, sent, monkeypatch = run
     funder(monkeypatch)
     on(monkeypatch, 2027, 1, 4)
@@ -49,6 +53,7 @@ def test_private_funders_are_not_resent_after_a_profile_change(run):  # noqa: F8
 
 
 def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
+    """Check when a funder is sent again."""
     _, sent, monkeypatch = run
     funder(monkeypatch)
     for year, month, day, shown in [
@@ -63,6 +68,7 @@ def test_private_funders_sent_in_december_wait_about_a_year(run):  # noqa: F811
 
 
 def test_funders_sent_under_the_old_yearly_ids_are_not_sent_again(run):  # noqa: F811
+    """Check the move from yearly ids."""
     path, sent, monkeypatch = run
     funder(monkeypatch)
     on(monkeypatch, 2026, 12, 7)

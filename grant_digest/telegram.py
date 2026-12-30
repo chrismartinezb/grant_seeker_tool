@@ -18,10 +18,14 @@ NO_DETAILS = "Esta vez no se pudieron preparar los detalles: consulta el enlace.
 
 
 class TelegramError(RuntimeError):
-    pass
+    """Telegram couldn't be reached or refused a request.
+
+    Its message never holds the bot's token.
+    """
 
 
 def format_match(call: Call, verdict: Verdict) -> str:
+    """Return the Telegram HTML summary of one scored call."""
     return (
         f"<b>{verdict.score}/{MAX_SCORE} · {escape(call.source)}</b>\n"
         f'<a href="{escape(call.link)}">{escape(call.title[:300])}</a>\n'
@@ -31,6 +35,7 @@ def format_match(call: Call, verdict: Verdict) -> str:
 
 
 def format_suggestion(row: Suggestion) -> str:
+    """Return the Telegram HTML for one suggested funder."""
     return (
         f"<b>{escape(row.name[:200])}</b>\n"
         f'<a href="{escape(row.link)}">{escape(row.link)}</a>\n'
@@ -39,7 +44,11 @@ def format_suggestion(row: Suggestion) -> str:
 
 
 def with_details(summary: str, guide: Guide | None) -> list[str]:
-    """One block if it fits in a message; otherwise one per section, so none is cut in half."""
+    """Return the blocks that show a call and its details.
+
+    Use one block if it fits in a message; otherwise one per section, so
+    none is cut in half.
+    """
     if not guide:
         return [f"{summary}\n{NO_DETAILS}"]
     blocks = [summary]
@@ -62,6 +71,12 @@ def build_messages(
     guides: dict[str, Guide] | None = None,
     suggestions: list[Suggestion] | None = None,
 ) -> list[str]:
+    """Lay out the digest or notice as Telegram messages.
+
+    Each message is at most MAX_LENGTH characters. ``matches`` are
+    ranked by score, followed by suggestions, problems and the usage
+    line.
+    """
     guides = guides or {}
     if monthly and matches:
         header = f"<b>Resumen del mes: {len(matches)} convocatorias nuevas</b>"
@@ -99,6 +114,10 @@ def build_messages(
 
 
 def _request(token: str, method: str, payload: dict) -> dict:
+    """Call one method of the Telegram bot API.
+
+    Raise TelegramError on any failure, without the URL.
+    """
     # The token is part of the URL, and requests puts URLs in its errors, so
     # errors are replaced ("from None") to keep it out of the public log.
     try:
@@ -113,6 +132,7 @@ def _request(token: str, method: str, payload: dict) -> dict:
 
 
 def send(token: str, chat_id: str, messages: list[str]) -> None:
+    """Send the messages in order, pausing between them."""
     for position, message in enumerate(messages):
         if position:
             time.sleep(PAUSE)

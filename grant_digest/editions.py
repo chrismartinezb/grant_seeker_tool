@@ -17,22 +17,33 @@ DATES = re.compile(
 
 
 def wanted_again(reason: str) -> bool:
-    """Whether the team's comment gives the deadline as a reason or asks for the next edition."""
+    """Tell whether the team wants the next edition of a grant.
+
+    That is the case when their comment gives the deadline as a reason
+    or asks for the next edition.
+    """
     return bool(ASKED_FOR.search(reason))
 
 
 def _undated(text: str) -> str:
+    """Return the text without dates, accents or punctuation."""
     letters = unicodedata.normalize("NFD", text.casefold())
     bare = "".join(c for c in letters if not unicodedata.combining(c))
     return " ".join(re.sub(r"[\W_]+", " ", DATES.sub(" ", bare)).split())
 
 
 def _over(entry: Entry, today: date) -> bool:
+    """Tell whether a saved call has closed.
+
+    A deadline given only as text counts as open for NO_DATE after the
+    call was checked.
+    """
     closes = entry.call.closes or date.fromisoformat(entry.checked) + NO_DATE
     return closes < today
 
 
 def _same_grant(one: Entry, other: Entry) -> bool:
+    """Tell whether two saved calls look like one recurring grant."""
     if one.source != other.source:
         return False
     if one.id.startswith("eu:") and _undated(one.id) == _undated(other.id):
@@ -42,7 +53,10 @@ def _same_grant(one: Entry, other: Entry) -> bool:
 
 
 def earlier_edition(entry: Entry, saved: list[Entry], today: date) -> Entry | None:
-    """The saved call, already closed, that this one seems to be a new edition of."""
+    """Return the closed call that this one is a new edition of.
+
+    Look among ``saved`` and return None if none matches.
+    """
     return next(
         (old for old in saved if old.id != entry.id and _over(old, today) and _same_grant(entry, old)),
         None,

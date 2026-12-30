@@ -1,3 +1,5 @@
+"""Test the spending limit and what happens when it is reached."""
+
 from types import SimpleNamespace
 
 import anthropic
@@ -10,11 +12,13 @@ REQUEST = {"model": "claude-sonnet-5", "max_tokens": 4000, "system": "s", "messa
 
 
 def client(output_tokens=100_000):
+    """Return a fake client whose replies use ``output_tokens``."""
     reply = SimpleNamespace(usage=SimpleNamespace(input_tokens=0, output_tokens=output_tokens))
     return SimpleNamespace(messages=SimpleNamespace(parse=lambda **_: reply))
 
 
 def test_budget_adds_up_and_refuses_before_the_limit():
+    """Check that no request can pass the limit."""
     budget = usage.Budget(2.03)
     budget.parse(client(), **REQUEST)  # $1.00
     budget.parse(client(), **REQUEST)  # $1.00, and the next could cost over $0.04
@@ -24,6 +28,7 @@ def test_budget_adds_up_and_refuses_before_the_limit():
 
 
 def test_calls_in_progress_count_towards_the_limit():
+    """Check the money set aside for running requests."""
     budget = usage.Budget(0.08)
 
     def parse(**_):  # a second call starts while the first is still running
@@ -37,18 +42,21 @@ def test_calls_in_progress_count_towards_the_limit():
 
 
 def test_a_limit_that_would_never_stop_is_refused():
+    """Check that nan is not a limit."""
     with pytest.raises(ValueError):
         usage.Budget(float("nan"))
 
 
 @pytest.mark.parametrize("text", ["abc", "0", "-1", "nan", "inf"])
 def test_bad_limits_are_refused(monkeypatch, text):
+    """Check invalid values of MAX_USD_PER_RUN."""
     monkeypatch.setenv("MAX_USD_PER_RUN", text)
     with pytest.raises(SystemExit):
         usage.limit_from_env()
 
 
 def test_unset_repository_variable_means_the_default(monkeypatch):
+    """Check that an empty value gives the default limit."""
     monkeypatch.setenv("MAX_USD_PER_RUN", "")
     assert usage.limit_from_env() == usage.DEFAULT_LIMIT_USD
 
@@ -58,7 +66,7 @@ API_DOWN = anthropic.APIConnectionError(request=None)
 
 @pytest.mark.parametrize("error, text", [(usage.LimitReached("x"), "límite"), (API_DOWN, "falló")])
 def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F811
-
+    """Check a run stopped by the limit or the AI service."""
     from grant_digest import __main__ as cli
     from grant_digest import scoring
     from grant_digest.state import History
@@ -80,6 +88,7 @@ def test_calls_not_reached_are_kept_for_next_time(run, error, text):  # noqa: F8
 
 
 def test_soonest_deadline_is_scored_first():
+    """Check the order in which calls are scored."""
     from dataclasses import replace
 
     from grant_digest.__main__ import soonest_first
@@ -90,6 +99,7 @@ def test_soonest_deadline_is_scored_first():
 
 
 def test_cached_text_is_counted_too():
+    """Check the price of cache writes and reads."""
     tokens = SimpleNamespace(
         input_tokens=0, output_tokens=0, cache_creation_input_tokens=1_000_000, cache_read_input_tokens=1_000_000
     )

@@ -21,10 +21,11 @@ TAG = re.compile(r"<[^>]+>")
 
 
 class Unreadable(ValueError):
-    pass
+    """A page can't or mustn't be read."""
 
 
 def host(link: str) -> str:
+    """Return the host of a link without "www.", or ""."""
     try:
         return (urlsplit(link).hostname or "").removeprefix("www.")
     except ValueError:  # not a link, such as a slip in a file that people edit
@@ -32,7 +33,11 @@ def host(link: str) -> str:
 
 
 def _allow(link: str) -> None:
-    """Links can come from a web search, so they must not reach the machine's own network."""
+    """Raise Unreadable unless the link is a public https address.
+
+    Links can come from a web search, so they must not reach the
+    machine's own network.
+    """
     parts = urlsplit(link)
     if parts.scheme != "https" or not parts.hostname or parts.port not in (None, 443):
         raise Unreadable("not a public https link")
@@ -45,13 +50,18 @@ def _allow(link: str) -> None:
 
 
 def text_of(page: str) -> str:
+    """Return the visible text of an HTML page, one line per block."""
     page = LINE_END.sub("\n", HIDDEN.sub(" ", page))
     lines = (" ".join(line.split()) for line in html.unescape(TAG.sub(" ", page)).splitlines())
     return "\n".join(line for line in lines if line)
 
 
 def fetch(link: str) -> str:
-    """The visible text. Raises RequestException or Unreadable if there is none."""
+    """Download a page and return its visible text.
+
+    Each redirect is checked before it is followed. Raise
+    RequestException or Unreadable if there is no text to return.
+    """
     for _ in range(MAX_REDIRECTS + 1):
         _allow(link)
         with requests.get(

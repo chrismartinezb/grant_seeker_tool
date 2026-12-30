@@ -1,3 +1,5 @@
+"""Data shared by every source of funding calls."""
+
 from dataclasses import dataclass
 from datetime import date
 

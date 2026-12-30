@@ -1,3 +1,5 @@
+"""Test the watching of funders' web pages."""
+
 from datetime import date
 from types import SimpleNamespace
 
@@ -14,6 +16,7 @@ TEXT = "Ayudas de comunicación climática, abiertas hasta el 1 de marzo de 2027
 
 
 def found(**change):
+    """Build a call as the model would report it from a page."""
     base = dict(
         title="Ayudas clima", confirmed=True, opens="", closes="2027-03-01",
         deadline="1 de marzo de 2027", who="asociaciones", amount="",
@@ -23,13 +26,15 @@ def found(**change):
 
 
 class Claude:
-    """Answers with the same calls each time and counts how often it is asked."""
+    """Answer with the same calls and record each question."""
 
     def __init__(self, *calls, output_tokens=100):
+        """Set the calls to report and the tokens each reply uses."""
         self.calls, self.asked, self.output_tokens = list(calls), [], output_tokens
         self.messages = SimpleNamespace(parse=self.parse)
 
     def parse(self, **request):
+        """Record the question and return the calls."""
         self.asked.append(request["messages"][0]["content"])
         return SimpleNamespace(
             stop_reason="end_turn",
@@ -40,6 +45,7 @@ class Claude:
 
 @pytest.fixture
 def web(monkeypatch):
+    """Fake page downloads; return the editable texts by link."""
     texts = {PAGE.link: TEXT}
 
     def fetch(link):
@@ -52,6 +58,7 @@ def web(monkeypatch):
 
 
 def test_a_page_is_paid_for_only_when_it_changes(web, tmp_path):
+    """Check that an unchanged page isn't read again."""
     claude = Claude(found())
     watch = pages.Watch(tmp_path)
     [call] = watch.check(claude, Budget(1), [PAGE], TODAY)
@@ -68,6 +75,7 @@ def test_a_page_is_paid_for_only_when_it_changes(web, tmp_path):
 
 
 def test_a_call_waits_for_its_opening_date_and_ends_with_its_closing_date(web, tmp_path):
+    """Check the dates between which a call is offered."""
     watch = pages.Watch(tmp_path)
     claude = Claude(found(opens="2027-02-01"))
     assert not watch.check(claude, Budget(1), [PAGE], TODAY)
@@ -77,11 +85,13 @@ def test_a_call_waits_for_its_opening_date_and_ends_with_its_closing_date(web, t
 
 
 def test_a_call_without_a_real_quote_is_dropped(web, tmp_path):
+    """Check that invented calls are dropped."""
     claude = Claude(found(quote="una ayuda que la página no menciona"))
     assert not pages.Watch(tmp_path).check(claude, Budget(1), [PAGE], TODAY)
 
 
 def test_next_years_round_is_a_new_call_and_doubts_are_passed_on():
+    """Check the ids and notes of page calls."""
     one, other = (pages.to_call(PAGE, found(closes=day)) for day in ("2027-03-01", "2028-03-01"))
     assert one.id != other.id
     assert one.id == pages.to_call(PAGE, found(title="  AYUDAS clima ")).id
@@ -90,6 +100,7 @@ def test_next_years_round_is_a_new_call_and_doubts_are_passed_on():
 
 
 def test_pages_over_their_share_of_the_budget_wait(web, tmp_path):
+    """Check the budget share and the order of reading."""
     many = [pages.Page(str(n), f"https://x.example/{n}") for n in range(5)]
     web.update({page.link: f"{TEXT} {page.name}" for page in many})
     claude = Claude(output_tokens=10_000)  # $0.20 each, and the share is $0.40
@@ -101,6 +112,7 @@ def test_pages_over_their_share_of_the_budget_wait(web, tmp_path):
 
 
 def test_failures_are_noted_and_keep_what_was_known(web, tmp_path):
+    """Check failed downloads and a failing AI service."""
     watch = pages.Watch(tmp_path)
     [call] = watch.check(Claude(found()), Budget(1), [PAGE], TODAY)
     text = web.pop(PAGE.link)
@@ -117,11 +129,13 @@ def test_failures_are_noted_and_keep_what_was_known(web, tmp_path):
 
 
 def test_the_page_is_the_official_text_but_never_all_of_it(web):
+    """Check the official text of a call from a page."""
     text = official.Reader().read("web:abc", PAGE.link)
     assert text.text == TEXT and not text.whole
 
 
 def test_a_public_page_is_not_shown_as_a_private_funder(web, tmp_path):
+    """Check how a page with public money is labelled."""
     page = pages.Page("Premio", PAGE.link, public=True)
     [call] = pages.Watch(tmp_path).check(Claude(found()), Budget(1), [page], TODAY)
     assert call.source == pages.PUBLIC_SOURCE and "Private" not in call.details
@@ -130,5 +144,6 @@ def test_a_public_page_is_not_shown_as_a_private_funder(web, tmp_path):
 
 
 def test_the_watched_pages_are_public_https_and_unique():
+    """Check the built-in list of pages."""
     links = [page.link for page in pages.PAGES]
     assert len(set(links)) == len(links) and all(link.startswith("https://") for link in links)

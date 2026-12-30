@@ -18,6 +18,8 @@ FORMULA = ("=", "+", "-", "@", "\t")  # a spreadsheet would run a title that sta
 
 @dataclass
 class Entry:
+    """One checked call, as saved in the history."""
+
     id: str
     source: str
     title: str
@@ -34,20 +36,26 @@ class Entry:
 
     @property
     def call(self) -> Call:
+        """The saved call, without its details or budget."""
         return Call(self.id, self.source, self.title, self.link, self.deadline)
 
     @property
     def verdict(self) -> Verdict:
+        """The saved score and reason."""
         return Verdict(score=self.score, reason=self.reason)
 
 
 def plain(value: object) -> str:
+    """Return the value as text that no spreadsheet will run."""
     text = str(value)
     return f"'{text}" if text.startswith(FORMULA) else text
 
 
 class History:
+    """Every call checked so far and the date of the last digest."""
+
     def __init__(self, folder: Path) -> None:
+        """Load the history from ``folder``, if there is one."""
         self._calls = folder / "history.csv"
         self._digest = folder / "last_digest.txt"
         self.entries: dict[str, Entry] = {}
@@ -63,10 +71,15 @@ class History:
             self.last_digest = date.fromisoformat(self._digest.read_text(encoding="utf-8").strip())
 
     def checked_with(self, settings: str) -> set[str]:
+        """Return the ids of calls scored with these settings."""
         return {e.id for e in self.entries.values() if e.settings == settings}
 
     def record(self, call: Call, verdict: Verdict, today: date, settings: str) -> None:
-        """Save what the summary scored. It can't be proposed until its official rules are read."""
+        """Save what the summary scored.
+
+        The call can't be proposed until its official rules are read, so
+        the saved score is capped. The date it was sent is kept.
+        """
         before = self.entries.get(call.id)
         self.entries[call.id] = Entry(
             call.id, call.source, call.title, call.link, call.deadline,
@@ -79,7 +92,11 @@ class History:
         )  # fmt: skip
 
     def waiting(self, settings: str, minimum: int, today: date) -> list[Entry]:
-        """Calls found with the current search, not sent yet and not known to be closed."""
+        """Return the calls that could still be sent.
+
+        These were scored with the current settings at ``minimum`` or
+        more, are not sent yet and are not known to be closed.
+        """
         return [
             e
             for e in self.entries.values()
@@ -90,6 +107,7 @@ class History:
         ]
 
     def save(self) -> None:
+        """Write the history and the date of the last digest."""
         self._calls.parent.mkdir(parents=True, exist_ok=True)
         rows = sorted(self.entries.values(), key=lambda e: (e.checked, e.score), reverse=True)
         with self._calls.open("w", encoding="utf-8", newline="") as file:

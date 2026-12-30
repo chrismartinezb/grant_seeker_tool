@@ -1,3 +1,5 @@
+"""Test the hand-kept list of funders."""
+
 from datetime import date
 
 import pytest
@@ -6,6 +8,7 @@ from grant_digest import private_funders as pf
 
 
 def make_funder(**overrides):
+    """Build a funder, open and checked, with any overrides."""
     base = dict(
         slug="x",
         name="Fundación X",
@@ -22,6 +25,7 @@ def make_funder(**overrides):
 
 
 def test_status_depends_only_on_confirmation():
+    """Check the status of a recently checked funder."""
     today = date(2027, 1, 1)
     assert pf.status(make_funder(confirmed_open=True), today) == "Abierto"
     assert pf.status(make_funder(confirmed_open=False), today) == "Comprueba las fechas"
@@ -29,6 +33,7 @@ def test_status_depends_only_on_confirmation():
 
 @pytest.fixture
 def listed(monkeypatch):
+    """Return a function that lists a single funder."""
     def add(**overrides):
         funder = make_funder(**overrides)
         monkeypatch.setattr(pf, "FUNDERS", [funder])
@@ -38,6 +43,7 @@ def listed(monkeypatch):
 
 
 def test_a_passed_deadline_is_not_shown_again(listed):
+    """Check the deadline before and after ``until``."""
     funder = listed(closes="18 de febrero de 2027", until="2027-02-18")
     on_the_day = pf.to_call(funder, date(2027, 2, 18))
     assert on_the_day.deadline == "2027-02-18" and on_the_day.details.startswith("Abierto")
@@ -47,15 +53,18 @@ def test_a_passed_deadline_is_not_shown_again(listed):
 
 
 def test_the_day_it_opens_is_not_given_as_the_deadline(listed):
+    """Check a funder that is closed until a date."""
     funder = listed(closes="Cerrado hasta el 1 de enero de 2027", until="2026-12-31")
     assert pf.to_call(funder, date(2026, 12, 29)).deadline.startswith("Cerrado hasta")
 
 
 def test_an_old_check_is_not_trusted_as_open():
+    """Check that "Abierto" expires."""
     assert pf.status(make_funder(checked="2026-12-29"), date(2028, 1, 3)) == "Comprueba las fechas"
 
 
 def test_a_funder_is_scored_again_only_after_a_change(listed, tmp_path):
+    """Check which funders need a new score."""
     from grant_digest.scoring import Verdict
     from grant_digest.state import History
 
@@ -71,10 +80,12 @@ def test_a_funder_is_scored_again_only_after_a_change(listed, tmp_path):
 
 
 def test_public_money_in_the_list_is_not_called_private(listed):
+    """Check the source of a public entry."""
     assert pf.to_call(listed(public=True), date(2027, 1, 1)).source == pf.PUBLIC_SOURCE
 
 
 def test_a_funder_is_due_again_after_about_a_year_not_at_new_year():
+    """Check the time before a funder is repeated."""
     assert not pf.due_again("", date(2027, 1, 4))
     assert not pf.due_again("2026-12-07", date(2027, 1, 4))
     assert not pf.due_again("2026-12-07", date(2027, 11, 1))
@@ -82,6 +93,7 @@ def test_a_funder_is_due_again_after_about_a_year_not_at_new_year():
 
 
 def test_funders_list_has_no_duplicate_slugs_and_unconfirmed_ones_say_so():
+    """Check the real list of funders."""
     assert len({f.slug for f in pf.FUNDERS}) == len(pf.FUNDERS)
     for funder in pf.FUNDERS:
         if not funder.confirmed_open:

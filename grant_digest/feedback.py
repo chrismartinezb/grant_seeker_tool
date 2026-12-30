@@ -48,11 +48,16 @@ about another call is a fact about this one."""
 
 
 class FeedbackError(RuntimeError):
-    pass
+    """The feedback sheet couldn't be used.
+
+    Its message is safe to print: it never holds the sheet's id.
+    """
 
 
 @dataclass
 class Answer:
+    """One row of the sheet: a call and what the team said of it."""
+
     id: str
     added: str  # ISO date the call was put in the sheet
     title: str
@@ -61,9 +66,14 @@ class Answer:
 
 
 def _decision(text: str) -> str | None:
-    """The choice that was meant, "" if none was made, or None if it isn't one of them."""
+    """Return the choice that was meant.
+
+    Return "" if none was made, or None if the text isn't one of
+    CHOICES.
+    """
 
     def bare(value: str) -> str:
+        """Return the text without case, accents or a final stop."""
         letters = unicodedata.normalize("NFD", value.strip().casefold())
         return "".join(c for c in letters if not unicodedata.combining(c)).rstrip(".!")
 
@@ -74,13 +84,14 @@ def _decision(text: str) -> str | None:
 
 
 def _kind(call_id: str) -> str:
+    """Tell whether a call is public or private money, in Spanish."""
     funder = private_funders.by_id(call_id)
     private = not funder.public if funder else call_id.startswith((private_funders.PREFIX, "web:"))
     return "privada" if private else "pública"
 
 
 def _shown(entry: Entry) -> dict[str, str]:
-    """What the sheet says about a call in the tool's own columns that a new score can change."""
+    """Return the tool's columns that a new score can change."""
     return {
         "Tipo": _kind(entry.id),
         "Plazo": shorten(entry.deadline, 200),
@@ -90,7 +101,10 @@ def _shown(entry: Entry) -> dict[str, str]:
 
 
 class Sheet:
+    """The team's Google Sheet, through the Sheets API."""
+
     def __init__(self, sheet_id: str, token: str) -> None:
+        """Remember the sheet's id and the access token."""
         self._id = sheet_id
         self._token = token
         self._header: list[str] = []
@@ -98,6 +112,10 @@ class Sheet:
         self._rows: list[dict[str, str]] = []  # what each of those rows says, by column
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
+        """Call the Sheets API and return its JSON reply.
+
+        Raise FeedbackError on any failure, without the URL.
+        """
         # requests puts the URL, which holds the sheet's id, in its errors, so they are replaced.
         if not self._token:
             raise FeedbackError("no access token from Google")
@@ -118,7 +136,12 @@ class Sheet:
             raise FeedbackError(f"could not reach Google ({type(error).__name__})") from None
 
     def read(self) -> tuple[list[Answer], int]:
-        """Every row the tool added, and how many rows with an answer could not be used."""
+        """Read the rows that the tool added.
+
+        Return the answers, and how many rows with a decision could not
+        be used. Also remember the layout of the sheet for later writes.
+        Raise FeedbackError if the header is not the expected one.
+        """
         rows = self._request("GET", f"/values/{READ_RANGE}").get("values", [])
         if not any(rows):
             self._header = []  # an empty sheet, set up when the first calls are added
@@ -146,7 +169,10 @@ class Sheet:
         return list(answers.values()), skipped
 
     def _tab_id(self) -> int:
-        """The first tab people see, which is also the one that ranges without a name mean."""
+        """Return the id of the first tab that isn't hidden.
+
+        It is also the one that ranges without a name mean.
+        """
         found = self._request("GET", "", params={"fields": "sheets.properties(sheetId,hidden)"})
         return next(
             tab["properties"].get("sheetId", 0)
@@ -155,9 +181,10 @@ class Sheet:
         )
 
     def _add_kind_column(self) -> None:
-        """Sheets made before the "Tipo" column get it, with everything else moved along intact.
+        """Add the "Tipo" column to a sheet made before it existed.
 
-        One request, so that it is either all done or not at all.
+        Everything else is moved along intact, in one request, so that
+        it is either all done or not at all.
         """
         tab_id = self._tab_id()
         at = self._header.index("Ayuda")
@@ -176,7 +203,7 @@ class Sheet:
         self._header.insert(at, "Tipo")
 
     def _format(self) -> None:
-        """Freeze the header and offer the choices as a drop-down list in every row."""
+        """Freeze the header and make the choices a drop-down list."""
         tab_id = self._tab_id()
         column = self._header.index("Decisión")
         freeze = {
@@ -205,9 +232,10 @@ class Sheet:
         )
 
     def update_scores(self, entries: dict[str, Entry]) -> int:
-        """Bring the tool's own columns up to date for calls already in the sheet.
+        """Bring the tool's own columns up to date.
 
-        The team's columns are never touched.
+        Only calls already in the sheet are changed, and the team's
+        columns are never touched. Return how many rows changed.
         """
         # Read again: scoring takes minutes, and people may have moved or deleted rows meanwhile.
         self.read()
@@ -232,6 +260,7 @@ class Sheet:
         return changed
 
     def add(self, new: list[Entry], today: date) -> None:
+        """Append a row for each call, adding the header if needed."""
         rows: list[list] = []
         if not self._header:
             self._header = list(COLUMNS)
@@ -253,6 +282,7 @@ class Sheet:
             print(f"Feedback sheet: could not be formatted, {error}")
 
     def _append(self, rows: list[list]) -> None:
+        """Append rows of raw values to the sheet."""
         # RAW: titles come from outside, and must never run as formulas. INSERT_ROWS: never
         # writes over what the team has written.
         self._request(
@@ -264,10 +294,14 @@ class Sheet:
 
 
 class Feedback:
-    """The team's answers for one run. Without a sheet it does nothing, and a sheet that fails
-    never stops the run."""
+    """The team's answers for one run.
+
+    Without a sheet it does nothing, and a sheet that fails never stops
+    the run.
+    """
 
     def __init__(self, folder: Path) -> None:
+        """Set up from the environment, with the copy in ``folder``."""
         self._copy = folder / "feedback.csv"
         self.answers: dict[str, Answer] = {}  # also keeps the ids of rows the team deleted
         self.problems: list[str] = []
@@ -278,6 +312,10 @@ class Feedback:
         self._readable = False
 
     def load(self) -> None:
+        """Read the saved copy, then update it from the sheet.
+
+        If the sheet can't be read, keep the copy and note the problem.
+        """
         if not self._sheet:
             return
         if self._copy.exists():
@@ -297,7 +335,11 @@ class Feedback:
         self._readable = True
 
     def examples(self) -> list[Answer]:
-        """The newest answers that give a reason, taking turns between yes, no and maybe."""
+        """Choose the answers to show to the model.
+
+        Take the newest ones that give a reason, in turns between yes,
+        no and maybe.
+        """
         usable = [a for a in self.answers.values() if a.decision and a.reason]
         if len(usable) >= HOLDOUT_FROM:
             usable = [a for a in usable if not held_out(a.id)]
@@ -311,6 +353,7 @@ class Feedback:
         return chosen
 
     def prompt(self) -> str:
+        """Return the examples as text for the model, or "" if none."""
         lines: list[str] = []
         length = 0
         for a in self.examples():
@@ -330,7 +373,11 @@ class Feedback:
         return f"{NOTE}\n<team_feedback>\n" + "\n".join(lines) + "\n</team_feedback>"
 
     def add_new(self, entries: list[Entry], today: date) -> None:
-        """Put the best calls that the sheet hasn't had yet at the end of it."""
+        """Update the sheet and append its best missing calls.
+
+        Do nothing if the sheet wasn't read, because a call could be
+        added twice. Failures are noted in ``problems``.
+        """
         if not (self._sheet and self._readable):  # unread, it could add a call twice
             return
         try:
@@ -362,7 +409,10 @@ class Feedback:
         print(f"Feedback sheet: {len(new)} calls added")
 
     def save(self) -> None:
-        """Keep a copy next to the history, for when the sheet can't be read."""
+        """Keep a copy next to the history.
+
+        It is used when the sheet can't be read.
+        """
         if not self._readable:
             return
         self._copy.parent.mkdir(parents=True, exist_ok=True)
@@ -372,6 +422,7 @@ class Feedback:
             writer.writerows([plain(value) for value in astuple(a)] for a in self.answers.values())
 
     def summary(self) -> str:
+        """Return a line on the examples used, for the digest."""
         if not self._sheet:
             return ""
         text = f"Comentarios del equipo usados como ejemplo: {len(self.examples())}"
@@ -379,5 +430,9 @@ class Feedback:
 
 
 def held_out(call_id: str) -> bool:
-    """A fixed third of the answers, so that a test never uses a call the model was shown."""
+    """Tell whether an answer is kept aside for testing.
+
+    A fixed third are, so that a test never uses a call the model was
+    shown.
+    """
     return int(hashlib.sha256(call_id.encode()).hexdigest(), 16) % 3 == 0
