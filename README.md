@@ -374,7 +374,7 @@ open; the score then says that it needs checking.
 
 ### Finding more funders
 
-Once a month, with the digest, Claude searches the web for funders that aren't watched yet
+Once a month, with the digest (but not within three weeks of the last search), Claude searches the web for funders that aren't watched yet
 (`discover.py`). It uses general topics, never the association's profile. A second call, without web
 access, compares each funder's page with the profile and picks up to 8.
 
