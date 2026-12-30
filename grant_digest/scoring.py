@@ -90,7 +90,7 @@ LEFTOVER = re.compile(r"""([.!?])\s*["'”’]?\s*(?:[<{}\[\]*`|\\]|[^\W\d_A-Za-
 
 
 def version() -> str:
-    """Everything besides the profile that decides a score."""
+    """Return everything besides the profile that decides a score."""
     from .rules import (
         INSTRUCTIONS as READING,  # here because rules.py needs this module
     )
@@ -99,10 +99,16 @@ def version() -> str:
 
 
 def fingerprint(secret: str, profile: str) -> str:
-    """Shows that the profile, model or prompt changed, without revealing the profile."""
+    """Return a keyed hash of the profile and ``version()``.
+
+    It shows that the profile, model or prompt changed, without
+    revealing the profile.
+    """
     return hmac.new(secret.encode(), f"{profile}\0{version()}".encode(), hashlib.sha256).hexdigest()
 
 
+# The score of one call and why.
+# A comment, as the API would send a docstring to the model.
 class Verdict(BaseModel):
     score: int = Field(description="Fit from 0 (irrelevant) to 5 (ideal)")
     reason: str
@@ -113,10 +119,12 @@ class Verdict(BaseModel):
     @field_validator("reason")
     @classmethod
     def _drop_leftovers(cls, reason: str) -> str:
+        """Remove the stray characters that follow a reason."""
         return LEFTOVER.sub(r"\1", INVISIBLE.sub("", reason)).strip()
 
 
 def _cached(text: str) -> dict:
+    """Return a text block that the API keeps in its prompt cache."""
     return {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
 
 
@@ -129,6 +137,11 @@ def ask(
     model: str = MODEL,
     feedback: str = "",
 ) -> ParsedMessage[Verdict]:
+    """Send one call to the model to be scored, a paid request.
+
+    ``feedback`` holds the team's earlier decisions, shown as examples.
+    Return the whole reply.
+    """
     return budget.parse(
         client,
         model=model,
@@ -161,7 +174,10 @@ def score_call(
     today: date,
     feedback: str = "",
 ) -> Verdict | None:
-    """Return a verdict, or None if this one reply was unusable (it is retried next run)."""
+    """Return the verdict on one call.
+
+    Return None if the reply was unusable; the call is retried next run.
+    """
     try:
         response = ask(client, budget, profile, call, today, feedback=feedback)
     except ValidationError:
@@ -171,6 +187,8 @@ def score_call(
 
 @dataclass
 class Outcome:
+    """What happened when one call was sent to be scored."""
+
     verdict: Verdict | None
     status: str  # "scored", "unusable" (bad reply, retried next run), or "stopped" (left for next run)
 
@@ -184,14 +202,18 @@ def score_all(
     max_workers: int = MAX_WORKERS,
     feedback: str = "",
 ) -> tuple[list[Outcome], BaseException | None]:
-    """Score every call concurrently. Threads only score; nothing else is shared but the budget.
+    """Score every call concurrently.
 
-    The caller gets results back in the same order as `calls`, and should record them from one
-    thread to keep that order. If the budget's limit is hit, a worker waits for another call
-    still running to finish (which may free up its reservation) and tries again, instead of
-    giving up immediately just because several large calls overlapped. It gives up only once
-    every other call still running is also waiting, so a burst that exhausts the budget at once
-    can't make every worker wait on each other forever.
+    Threads only score; nothing else is shared but the budget. The
+    outcomes are returned in the same order as ``calls``, so record them
+    from one thread to keep that order. Also return the error that
+    stopped the run, or None.
+
+    If the budget's limit is hit, a worker waits for another call still
+    running to finish, which may free up its reservation, and tries
+    again. It gives up only once every other running call is also
+    waiting, so a burst that exhausts the budget at once can't make the
+    workers wait on each other forever.
     """
     outcomes: list[Outcome | None] = [None] * len(calls)
     cv = threading.Condition()
@@ -200,6 +222,7 @@ def score_all(
     stopped: list[BaseException | None] = [None]
 
     def work(index: int, call: Call) -> None:
+        """Score one call and store its outcome at ``index``."""
         nonlocal in_flight, waiting
         with cv:
             in_flight += 1

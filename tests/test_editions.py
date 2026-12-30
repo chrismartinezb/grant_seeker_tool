@@ -1,3 +1,5 @@
+"""Test how new editions of earlier grants are recognised."""
+
 import pytest
 
 from grant_digest import __main__ as cli
@@ -24,16 +26,19 @@ from tests.test_digest import (  # noqa: F401  (run is a fixture)
     ],
 )
 def test_the_teams_comments_say_what_to_watch_for(reason, wanted):
+    """Check which comments ask for the next edition."""
     assert editions.wanted_again(reason) is wanted
 
 
 def entry(tmp_path, found, too_late=False):
+    """Return the history entry that recording a call makes."""
     history = History(tmp_path / "none")
     history.record(found, Verdict(score=3, reason="r", too_late=too_late), TODAY, "s")
     return history.entries[found.id]
 
 
 def test_a_new_edition_needs_a_closed_one_that_looks_the_same(tmp_path):
+    """Check what counts as an earlier edition."""
     old = entry(tmp_path, call("NEWS-2027-MEDIA", "Media literacy 2027", "2026-12-01"))
     still_open = entry(tmp_path, call("NEWS-2027-MEDIA", "Media literacy 2027", "2027-02-01"))
     new = entry(tmp_path, call("NEWS-2028-MEDIA", "Media literacy (2028)"))
@@ -45,6 +50,7 @@ def test_a_new_edition_needs_a_closed_one_that_looks_the_same(tmp_path):
 
 
 def test_the_next_edition_is_sent_at_once_whatever_its_score(run):  # noqa: F811
+    """Check that a new edition of a late grant is sent once."""
     path, sent, monkeypatch = run
     late, plain = call("A-2027-X", "Podcasts", "2027-01-05"), call("B", "Other", "2027-12-31")
     verdicts = {late.id: Verdict(score=3, reason="Encaja.", too_late=True)}
@@ -74,6 +80,7 @@ def test_the_next_edition_is_sent_at_once_whatever_its_score(run):  # noqa: F811
 
 
 def test_a_history_saved_before_this_column_still_loads(tmp_path):
+    """Check that a history without ``too_late`` can be read."""
     (tmp_path / "history.csv").write_text(
         "id,source,title,link,deadline,score,reason,checked,sent,settings\neu:1,UE,T,l,2027-01-01,3,r,2026-12-01,,s\n"
     )

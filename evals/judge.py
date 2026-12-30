@@ -54,6 +54,8 @@ SHEET_COLUMNS = [
 ]
 
 
+# The judge's reply about one reason.
+# A comment, as the API would send a docstring to the model.
 class Grade(BaseModel):
     # The explanation comes first so that the grades follow from it.
     explanation: str = Field(description="One or two sentences on the claims and the fit")
@@ -63,12 +65,15 @@ class Grade(BaseModel):
 
 @dataclass(frozen=True)
 class Graded:
+    """The judge's grade of one reason."""
+
     id: str
     reason: str
     grade: Grade | None  # None when the judge gave no usable reply
 
 
 def load_checks() -> list[dict]:
+    """Return the reasons whose right grades are already known."""
     path = Path(__file__).parent / "judge_checks.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
@@ -81,6 +86,10 @@ def grade_reason(
     today: str,
     reason: str,
 ) -> Grade | None:
+    """Ask the judge to grade one reason, a paid request.
+
+    Return None if the reply can't be used.
+    """
     try:
         reply = budget.parse(
             client,
@@ -112,7 +121,13 @@ def grade_all(
     reasons: list[tuple[str, str]],
     calls: dict[str, tuple[Call, str]],
 ) -> list[Graded]:
+    """Grade (call id, reason) pairs, several at a time.
+
+    ``calls`` maps each id to its Call and date. The results keep the
+    order of ``reasons``.
+    """
     def one(item: tuple[str, str]) -> Graded:
+        """Grade one (call id, reason) pair."""
         call_id, reason = item
         call, today = calls[call_id]
         return Graded(call_id, reason, grade_reason(client, budget, profile, call, today, reason))
@@ -122,7 +137,11 @@ def grade_all(
 
 
 def agreement(pairs: list[tuple[bool, bool]]) -> tuple[float, float | None]:
-    """Share of equal grades, and Cohen's kappa, which discounts agreement by luck."""
+    """Return the share of equal grades and Cohen's kappa.
+
+    Kappa discounts agreement by luck. It is None when luck alone would
+    give full agreement.
+    """
     total = len(pairs)
     same = sum(a == b for a, b in pairs) / total
     yes_a, yes_b = (sum(p[i] for p in pairs) / total for i in (0, 1))
@@ -136,6 +155,7 @@ def report(
     graded: dict[str, list[Graded]],
     interval: Callable[[int, int], str],
 ) -> str:
+    """Return the judge's results as Markdown."""
     lines = [f"### Written reasons, graded by {JUDGE_MODEL}", ""]
     for name in ("grounded", "useful"):
         right = sum(
@@ -162,6 +182,7 @@ def report(
 
 
 def compare_with_person(path: Path) -> str:
+    """Compare the judge with a person's grades in a CSV file."""
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = list(csv.DictReader(file))
     lines = []

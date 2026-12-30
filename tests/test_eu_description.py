@@ -1,3 +1,5 @@
+"""Test the EU description and what changes the fingerprint."""
+
 import re
 from datetime import date
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ TODAY = date(2026, 12, 29)
 
 
 def details(description):
+    """Return the details of a call with this raw description."""
     metadata = {
         "identifier": ["LIFE-2027-X"],
         "title": ["A call"],
@@ -23,16 +26,19 @@ def details(description):
 
 
 def test_the_official_description_reaches_the_model_as_plain_text():
+    """Check that HTML and entities are removed."""
     text = details(["<p class='x'>Expected&nbsp;Impact:</p><ul><li>Climate &amp; media</li></ul>"])
     assert "Description: Expected Impact: Climate & media" in text
 
 
 @pytest.mark.parametrize("missing", [None, [], [""], ["<p> </p>"]])
 def test_a_missing_description_is_said_to_be_missing(missing):
+    """Check the text used when there is no description."""
     assert "Description: not provided by the portal" in details(missing)
 
 
 def test_a_long_description_is_cut_at_a_word_and_says_so():
+    """Check how a long description is cut."""
     description = details([f"<p>{'climate ' * 1000}</p>"]).split("Description: ")[1]
     assert re.fullmatch(r"(climate )+\[cut here, the official text is longer\]", description)
     assert len(description) < eu.DESCRIPTION_LENGTH + 50
@@ -43,6 +49,7 @@ def test_a_long_description_is_cut_at_a_word_and_says_so():
     [("MODEL", "other"), ("EFFORT", "high"), ("INPUT_VERSION", 99), ("INSTRUCTIONS", "other")],
 )
 def test_a_change_in_how_calls_are_scored_changes_the_fingerprint(monkeypatch, name, value):
+    """Check that new settings make calls be scored again."""
     before = scoring.fingerprint("key", "profile")
     assert before == scoring.fingerprint("key", "profile")
     monkeypatch.setattr(scoring, name, value)
@@ -50,6 +57,7 @@ def test_a_change_in_how_calls_are_scored_changes_the_fingerprint(monkeypatch, n
 
 
 def test_effort_is_sent_with_every_request():
+    """Check that the effort is set in the request."""
     sent = {}
 
     def parse(**request):

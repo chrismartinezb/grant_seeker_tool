@@ -1,3 +1,5 @@
+"""Test the monthly search for new funders."""
+
 import json
 from datetime import date
 from types import SimpleNamespace
@@ -15,13 +17,17 @@ NEW = "https://www.nueva.example/ayudas"
 
 
 class Claude:
+    """A fake client that finds the given links and picks the first."""
+
     def __init__(self, *links, searched=None, input_tokens=1000):
+        """Set the links to suggest and those the search returns."""
         self.requests = []
         self.links, self.searched = links, links if searched is None else searched
         self.input_tokens = input_tokens
         self.messages = SimpleNamespace(create=self.create, parse=self.parse)
 
     def create(self, **request):
+        """Fake a web search reply that lists the links."""
         self.requests.append(request)
         funders = [{"name": f"F{n}", "link": link} for n, link in enumerate(self.links)]
         results = [SimpleNamespace(url=link) for link in self.searched]
@@ -39,6 +45,7 @@ class Claude:
         )  # fmt: skip
 
     def parse(self, **request):
+        """Fake the choice, with a repeated and an unknown number."""
         self.requests.append(request)
         chosen = [discover.Choice(number=n, why="Financia clima.") for n in (1, 1, 99)]
         return SimpleNamespace(
@@ -50,6 +57,7 @@ class Claude:
 
 @pytest.fixture(autouse=True)
 def web(monkeypatch):
+    """Fake page downloads; links with "rota" can't be read."""
     def fetch(link):
         if "rota" in link:
             raise webpage.Unreadable
@@ -59,6 +67,7 @@ def web(monkeypatch):
 
 
 def test_searches_find_new_readable_funders_and_never_see_the_profile(tmp_path):
+    """Check what is suggested and that searches are anonymous."""
     known, broken = discover.PAGES[0].link, "https://rota.example/"
     claude = Claude(known, broken, NEW, "https://inventada.example/", searched=[known, broken, NEW])
     funders = discover.Funders(tmp_path)
@@ -77,6 +86,7 @@ def test_searches_find_new_readable_funders_and_never_see_the_profile(tmp_path):
 
 
 def test_a_search_late_in_a_month_is_not_repeated_days_later(tmp_path):
+    """Check the minimum gap between two searches."""
     funders = discover.Funders(tmp_path)
     assert funders.search_is_due(date(2026, 12, 29))
     funders.last_search = date(2026, 12, 29)
@@ -84,6 +94,7 @@ def test_a_search_late_in_a_month_is_not_repeated_days_later(tmp_path):
 
 
 def test_the_search_stops_at_its_limit_and_says_so(tmp_path):
+    """Check that the search keeps within its budget."""
     claude = Claude(input_tokens=245_000)  # $0.98 and two searches: $1.00 a topic
     budget = Budget(2.5)
     problems = discover.Funders(tmp_path).search(claude, budget, PROFILE, TODAY)
@@ -92,6 +103,7 @@ def test_the_search_stops_at_its_limit_and_says_so(tmp_path):
 
 
 def test_only_a_yes_adds_a_page(tmp_path):
+    """Check how the decisions in funders.csv are read."""
     (tmp_path / "funders.csv").write_text(
         "\ufeffwatch,name,link,why,found,sent\n"
         "Sí,A,https://a.example/,,2027-01-04,2027-01-04\n"
@@ -106,6 +118,7 @@ def test_only_a_yes_adds_a_page(tmp_path):
 
 
 def test_the_digest_shows_each_suggestion_once(run):  # noqa: F811
+    """Check that a suggestion is sent in one digest only."""
     path, sent, monkeypatch = run
     only(monkeypatch)
     row = discover.Suggestion("", "Fundación <Nueva>", NEW, "Financia clima.", "2027-01-04")
@@ -131,6 +144,7 @@ def test_the_digest_shows_each_suggestion_once(run):  # noqa: F811
 
 
 def test_a_failed_send_keeps_the_suggestions(run):  # noqa: F811
+    """Check that unsent suggestions are sent next time."""
     path, sent, monkeypatch = run
     only(monkeypatch)
 
@@ -153,6 +167,7 @@ def test_a_failed_send_keeps_the_suggestions(run):  # noqa: F811
 
 
 def test_searches_are_part_of_the_cost():
+    """Check that web searches are charged."""
     used = SimpleNamespace(
         input_tokens=0, output_tokens=0, server_tool_use=SimpleNamespace(web_search_requests=3)
     )

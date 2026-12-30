@@ -1,3 +1,10 @@
+"""Run one check of the funding calls and send what is due.
+
+Run it with ``python -m grant_digest``. The steps are: read the
+settings, collect calls, score their summaries, read the official rules
+of the good ones, choose what is due and send it.
+"""
+
 import argparse
 import os
 import sys
@@ -40,7 +47,12 @@ SOURCES = {
 
 
 def load_profile() -> str:
-    """The real profile comes from a secret; the file is for trying the tool locally."""
+    """Return the text of the association's profile.
+
+    The real profile comes from the ORG_PROFILE secret. The file named
+    by PROFILE_PATH is for trying the tool locally. Exit if the secret
+    is missing in GitHub Actions.
+    """
     profile = os.environ.get("ORG_PROFILE", "").strip()
     if profile:
         return profile
@@ -50,15 +62,24 @@ def load_profile() -> str:
 
 
 def cannot_wait(entry: Entry, today: date) -> bool:
+    """Tell whether a call must be sent before the monthly digest.
+
+    Calls from the hand-kept list of private funders never are.
+    """
     return not entry.id.startswith(private_funders.PREFIX) and timing.cannot_wait(entry.call, today)
 
 
 def soonest_first(call: Call) -> str:
-    """Deadlines given only as text come first, because they are often short."""
+    """Return a sort key that puts the soonest deadline first.
+
+    Deadlines given only as text come first, because they are often
+    short.
+    """
     return call.deadline if call.deadline[:4].isdigit() else ""
 
 
 def parse_args() -> argparse.Namespace:
+    """Read the command line options."""
     parser = argparse.ArgumentParser(
         prog="grant_digest", description="Check for grants and send what is due."
     )
@@ -75,6 +96,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def read_profile(secret: str) -> profiles.Profile:
+    """Parse the profile and apply the SEARCH_WORDS override.
+
+    Print how many settings were found, never their content. Exit if the
+    profile can't be read.
+    """
     try:
         who = profiles.read(secret)
     except ValueError as error:
@@ -109,7 +135,11 @@ class Run:
 
 
 def start() -> Run:
-    """Read the options, secrets and history, and stop early if something needed is missing."""
+    """Read the options, secrets and history.
+
+    Exit early if something needed is missing, or on a dry run in GitHub
+    Actions, whose logs are public.
+    """
     args = parse_args()
     if args.dry_run and os.environ.get("GITHUB_ACTIONS"):
         sys.exit("--dry-run would print the results in a public log. Run it locally.")
@@ -141,7 +171,12 @@ def start() -> Run:
 
 
 def fetch_public(run: Run, seen: set[str]) -> list[Call]:
-    """Open calls from the public portals. One portal failing doesn't stop the others."""
+    """Return the open calls from the public portals.
+
+    One portal failing doesn't stop the others: it is noted in
+    ``run.problems``. Calls whose id is in ``seen`` are left out. If
+    every portal fails, send the notice (unless on a dry run) and exit.
+    """
     calls, failed = [], 0
     for name, fetch in SOURCES.items():
         try:
@@ -163,7 +198,12 @@ def fetch_public(run: Run, seen: set[str]) -> list[Call]:
 
 
 def collect(run: Run, funders: discover.Funders) -> list[Call]:
-    """Every call that needs a score, from the portals, watched pages and the funder list."""
+    """Gather every call that needs a score.
+
+    They come from the portals, the watched pages and the funder list.
+    Calls that the profile's own filters discard are recorded with score
+    0 and not returned.
+    """
     seen = run.history.checked_with(run.current)
     if run.history.entries and not seen:
         print("The profile or the scoring changed: every open call is checked again")
@@ -202,7 +242,11 @@ def collect(run: Run, funders: discover.Funders) -> list[Call]:
 
 
 def score(run: Run, calls: list[Call], examples: str) -> tuple[int, BaseException | None]:
-    """Score the summaries. Returns how many were scored and what stopped the rest, if anything."""
+    """Score the summaries of the calls and record them in the history.
+
+    Sort ``calls`` in place, soonest deadline first. Return how many
+    were scored and the error that stopped the rest, or None.
+    """
     calls.sort(key=soonest_first)
     # Threads only compute verdicts; this thread is the only one writing to the history,
     # in the same order as `calls`, so the saved order doesn't depend on which call finished first.
@@ -234,7 +278,11 @@ def score(run: Run, calls: list[Call], examples: str) -> tuple[int, BaseExceptio
 
 
 def read_rules(run: Run, reader: Reader) -> None:
-    """Score again, from their official rules, the calls whose summary looked good."""
+    """Score again, from their official rules, the good calls.
+
+    Only calls whose summary looked good are read. On the monthly run,
+    also note what is left to read and which calls nearly made it.
+    """
     with run.budget.holding(SHARE_OF_BUDGET):
         unread = rules.read_waiting(
             run.client, run.budget, run.who.text, run.history, run.today, run.current, reader
@@ -246,7 +294,11 @@ def read_rules(run: Run, reader: Reader) -> None:
 
 
 def choose_due(run: Run, team: Feedback) -> list[Entry]:
-    """The calls to send now, best first."""
+    """Return the calls to send now, best first.
+
+    New editions of grants that came too late are always included. The
+    list holds at most MAX_PROPOSALS calls for each week that it covers.
+    """
     history, current, today = run.history, run.current, run.today
     # A new edition of a grant that came too late is always sent, and straight away.
     asked = {a.id for a in team.answers.values() if editions.wanted_again(a.reason)}
@@ -275,6 +327,12 @@ def choose_due(run: Run, team: Feedback) -> list[Entry]:
 def explain_and_send(
     run: Run, due: list[Entry], team: Feedback, funders: discover.Funders, reader: Reader
 ) -> None:
+    """Write the details of the due calls and send the message.
+
+    On the monthly run, also search for new funders if that is due.
+    Calls are marked as sent only after Telegram accepts the message. A
+    dry run prints the message instead and saves nothing.
+    """
     args, budget, history, today = run.args, run.budget, run.history, run.today
     guides = Guides(args.data)
     without = guides.write_missing(
@@ -321,6 +379,11 @@ def explain_and_send(
 
 
 def main() -> None:
+    """Run one complete check, from reading settings to sending.
+
+    Scores are saved as soon as they are paid for. Exit with an error if
+    no call could be scored and there is nothing to send.
+    """
     run = start()
     funders = discover.Funders(run.args.data)
     calls = collect(run, funders)

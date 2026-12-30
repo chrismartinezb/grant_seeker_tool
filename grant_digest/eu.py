@@ -49,6 +49,11 @@ PROGRAMMES = {
 
 
 def _search(type_code: str, text: str, max_pages: int) -> list[dict]:
+    """Return the raw results of an open or forthcoming search.
+
+    ``type_code`` is the portal's kind of result. Read pages until one
+    is not full, up to ``max_pages``.
+    """
     query = {
         "bool": {
             "must": [
@@ -84,10 +89,12 @@ def _search(type_code: str, text: str, max_pages: int) -> list[dict]:
 
 
 def search() -> list[dict]:
+    """Return the raw results for the Commission's open grant topics."""
     return _search("1", ANY_TEXT, MAX_SAFETY_PAGES)  # "1" is grant topics
 
 
 def _first(metadata: dict, key: str) -> str:
+    """Return the first value of a metadata field as text, or ""."""
     value = metadata.get(key)
     if isinstance(value, list):
         value = value[0] if value else None
@@ -95,14 +102,21 @@ def _first(metadata: dict, key: str) -> str:
 
 
 def _keywords(metadata: dict) -> str:
-    """The first entry is usually just the identifier again, so all are joined."""
+    """Return all the keywords joined, cut to 500 characters.
+
+    The first entry is usually just the identifier again, so all are
+    joined.
+    """
     values = metadata.get("keywords") or []
     return ", ".join(values if isinstance(values, list) else [values])[:500]
 
 
 def _description(metadata: dict) -> str:
-    """The official text, which is HTML. Says so when it is missing or cut, so that the model
-    doesn't take silence for an answer."""
+    """Return the official description as plain text.
+
+    Say so when it is missing or cut, so that the model doesn't take
+    silence for an answer.
+    """
     text = html.unescape(HTML_TAG.sub(" ", _first(metadata, "descriptionByte")))
     text = " ".join(text.split())
     if not text:
@@ -113,7 +127,10 @@ def _description(metadata: dict) -> str:
 
 
 def next_deadline(metadata: dict, today: date) -> str | None:
-    """The next cut-off still ahead. A call can have several."""
+    """Return the next cut-off date still ahead, or None.
+
+    A call can have several.
+    """
     dates = metadata.get("deadlineDate") or []
     if isinstance(dates, str):
         dates = [dates]
@@ -122,6 +139,11 @@ def next_deadline(metadata: dict, today: date) -> str | None:
 
 
 def to_call(result: dict, today: date) -> Call | None:
+    """Build a Call from one grant topic.
+
+    Return None if it has no identifier or future deadline, is a Horizon
+    topic while DROP_HORIZON is set, or is for individuals.
+    """
     metadata = result.get("metadata") or {}
     identifier = _first(metadata, "identifier")
     deadline = next_deadline(metadata, today)
@@ -154,6 +176,7 @@ def to_call(result: dict, today: date) -> Call | None:
 
 
 def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
+    """Return the new grant topics, one Call for each id."""
     calls: dict[str, Call] = {}
     for result in search():
         call = to_call(result, today)
@@ -163,15 +186,22 @@ def fetch_open_calls(today: date, seen: set[str]) -> list[Call]:
 
 
 def _plain_text(metadata: dict, key: str) -> str:
+    """Return a metadata field without HTML, cut short."""
     without_tags = HTML_TAG.sub(" ", _first(metadata, key))
     return " ".join(without_tags.split())[:DETAIL_LENGTH]
 
 
 def search_pass_through() -> list[dict]:
+    """Return the raw results for pass-through grants."""
     return _search(PASS_THROUGH_TYPE, ANY_TEXT, MAX_SAFETY_PAGES)
 
 
 def to_pass_through_call(result: dict, today: date) -> Call | None:
+    """Build a Call from one grant of an EU-funded project.
+
+    Return None if it has no reference or future deadline, or is for
+    individuals or companies.
+    """
     metadata = result.get("metadata") or {}
     reference = _first(metadata, "REFERENCE")  # identifier is shared by several calls
     deadline = next_deadline(metadata, today)
@@ -199,6 +229,7 @@ def to_pass_through_call(result: dict, today: date) -> Call | None:
 
 
 def fetch_pass_through_grants(today: date, seen: set[str]) -> list[Call]:
+    """Return the new pass-through grants, one Call for each id."""
     calls: dict[str, Call] = {}
     for result in search_pass_through():
         call = to_pass_through_call(result, today)

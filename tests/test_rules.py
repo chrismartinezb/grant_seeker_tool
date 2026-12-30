@@ -1,3 +1,5 @@
+"""Test the second score, made from the official rules."""
+
 from types import SimpleNamespace
 
 import pytest
@@ -44,10 +46,12 @@ AT_THE_END = Fact(text="PAGO AL FINAL", quote="El pago se hará al final, tras j
     ],
 )
 def test_the_proven_facts_limit_the_score(changes, score):
+    """Check how facts and doubts cap the score."""
     assert rules.judge(reading(**changes), TEXT).score == score
 
 
 def test_the_reason_says_what_is_known_and_what_is_not():
+    """Check the text of the reason."""
     several = [
         Applicant(name="Asociación", can_apply="no", why="pide dos años"),
         Applicant(name="Empresa", can_apply="yes", why=""),
@@ -61,17 +65,20 @@ def test_the_reason_says_what_is_known_and_what_is_not():
 
 
 def test_long_text_is_cut_between_sentences_or_words():
+    """Check where text is cut."""
     assert rules.shorten("Una frase. Otra más larga que no cabe", 20) == "Una frase."
     assert rules.shorten("Una sola frase demasiado larga", 20) == "Una sola frase…"
 
 
 @pytest.mark.parametrize("day, expected", [("2027-03-09", "2027-03-09"), ("2027-03-19", ""), ("pronto", "")])
 def test_a_closing_date_needs_its_day_and_year_in_the_quote(day, expected):
+    """Check which closing dates are accepted."""
     fact = Fact(text=day, quote="Cierra el 9 de marzo de 2027")
     assert rules.closing_date(fact, TEXT.text) == expected
 
 
 def waiting(tmp_path, *scores):
+    """Return a history with one recorded call for each score."""
     history = History(tmp_path)
     for number, score in enumerate(scores, 1):
         history.record(call(number), Verdict(score=score, reason="resumen"), TODAY, "s")
@@ -79,6 +86,7 @@ def waiting(tmp_path, *scores):
 
 
 def test_only_promising_calls_are_read_the_best_first(tmp_path, monkeypatch):
+    """Check which rules are read and in what order."""
     history = waiting(tmp_path, 3, 2, 5, 4)
     assert all(e.score <= scoring.MAX_UNREAD for e in history.entries.values())
     read = []
@@ -94,6 +102,7 @@ def test_only_promising_calls_are_read_the_best_first(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("answer", [None, KeyError("x")])
 def test_rules_that_could_not_be_read_are_tried_again(tmp_path, monkeypatch, answer):
+    """Check that a failed reading is left for next time."""
     def ask(*_):
         if answer:
             raise answer
@@ -106,6 +115,7 @@ def test_rules_that_could_not_be_read_are_tried_again(tmp_path, monkeypatch, ans
 
 
 def test_the_request_keeps_the_official_text_inside_its_block():
+    """Check that the text can't close its own tag."""
     sent = []
 
     def parse(**request):
@@ -122,6 +132,7 @@ def test_the_request_keeps_the_official_text_inside_its_block():
 
 
 def test_a_call_ruled_out_by_its_rules_is_not_sent(run):  # noqa: F811
+    """Check that a broken rule stops a proposal."""
     path, sent, monkeypatch = run
     monkeypatch.setattr(rules, "ask", lambda *_: reading(broken=[Fact(text="COFINANCIACIÓN", quote=PAYS)]))
     cli.main()
@@ -130,6 +141,7 @@ def test_a_call_ruled_out_by_its_rules_is_not_sent(run):  # noqa: F811
 
 
 def test_a_good_topic_with_missing_facts_is_named_in_the_digest(run):  # noqa: F811
+    """Check the note on calls that nearly made it."""
     _, sent, monkeypatch = run
     monkeypatch.setattr(rules, "ask", lambda *_: reading(pays=Fact(text="", quote="")))
     cli.main()
@@ -137,6 +149,7 @@ def test_a_good_topic_with_missing_facts_is_named_in_the_digest(run):  # noqa: F
 
 
 def test_a_week_brings_five_proposals_at_most(run):  # noqa: F811
+    """Check the weekly cap on proposals."""
     _, sent, monkeypatch = run
     only(monkeypatch)
     on(monkeypatch, 2027, 1, 4)
@@ -152,6 +165,7 @@ def test_a_week_brings_five_proposals_at_most(run):  # noqa: F811
 
 
 def test_the_profiles_filters_cost_nothing(run):  # noqa: F811
+    """Check that filtered calls are never sent to the model."""
     path, sent, monkeypatch = run
     only(monkeypatch, call(1, "Fiestas  Patronáles de Villabajo"))
     monkeypatch.setenv("ORG_PROFILE", "P\nDescartar si el título dice: fiestas patronales, otra cosa")
@@ -162,6 +176,7 @@ def test_the_profiles_filters_cost_nothing(run):  # noqa: F811
 
 
 def test_a_call_with_too_little_money_is_discarded():
+    """Check the minimum amount filter."""
     from dataclasses import replace
 
     who = Profile("P", minimum=3000)
