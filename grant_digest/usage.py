@@ -6,6 +6,7 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 import anthropic
 from anthropic.types import Message, ParsedMessage, Usage
@@ -87,7 +88,7 @@ class Budget:
 
     def parse(
         self, client: anthropic.Anthropic, *, model: str, max_tokens: int, **request
-    ) -> ParsedMessage:
+    ) -> ParsedMessage[Any]:
         # A token is at least one byte, so the byte count can't be too low.
         prompt = json.dumps([request["system"], request["messages"]], ensure_ascii=False)
         most = (len(prompt.encode()) + SCHEMA_TOKENS) * CACHE_WRITE

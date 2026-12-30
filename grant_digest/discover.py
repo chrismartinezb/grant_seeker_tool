@@ -159,7 +159,8 @@ class Funders:
     ) -> list[str]:
         """Add new suggestions, and return what went wrong."""
         problems = []
-        known, new = self.known_hosts(), {}
+        new: dict[str, Candidate] = {}
+        known = self.known_hosts()
         dearest, done = ALLOWANCE_USD, 0
         for topic in TOPICS:
             before = budget.spent
@@ -198,7 +199,10 @@ class Funders:
             self.rows.append(
                 Suggestion("", candidate.name, candidate.link, why, today.isoformat())
             )
-        print(f"Funder search: {done} topics, {len(new)} new, {len(readable)} readable, {len(chosen)} suggested")
+        print(
+            f"Funder search: {done} topics, {len(new)} new, "
+            f"{len(readable)} readable, {len(chosen)} suggested"
+        )
         return problems
 
     def save(self) -> None:
@@ -280,7 +284,7 @@ def choose(
         return []
     if reply.stop_reason != "end_turn" or reply.parsed_output is None:
         return []
-    chosen = {}
+    chosen: dict[int, tuple[Candidate, str]] = {}
     for choice in reply.parsed_output.chosen:
         if 1 <= choice.number <= len(candidates):
             chosen.setdefault(choice.number, (candidates[choice.number - 1][0], choice.why))

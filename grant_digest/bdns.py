@@ -80,6 +80,7 @@ def _get(url: str, params: dict) -> dict:
             if attempt == ATTEMPTS - 1 or (attempt and not rate_limited):
                 raise
             time.sleep(RATE_LIMIT_WAIT * 2**attempt if rate_limited else 0.5)
+    raise AssertionError("unreachable: the last attempt raises")
 
 
 def beneficiary_codes(applicants: tuple[str, ...]) -> str:

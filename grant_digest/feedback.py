@@ -125,13 +125,13 @@ class Sheet:
             return [], 0
         # Found by name, so that the team can move columns or add its own.
         self._header = [str(name).strip() for name in rows[0]]
-        if not NEEDED <= set(self._header):
+        if not set(self._header) >= NEEDED:
             raise FeedbackError("the first row of the sheet is not the expected header")
         answers: dict[str, Answer] = {}
         skipped = 0
         self._ids, self._rows = [], []
         for values in rows[1:]:
-            row = {name: str(value).strip() for name, value in zip(self._header, values)}
+            row = {name: str(value).strip() for name, value in zip(self._header, values, strict=False)}
             decision = _decision(row.get("Decisión", ""))
             call_id = row.get("ID", "")
             self._ids.append(call_id)
@@ -212,7 +212,7 @@ class Sheet:
         # Read again: scoring takes minutes, and people may have moved or deleted rows meanwhile.
         self.read()
         writes, changed = [], 0
-        for number, (call_id, row) in enumerate(zip(self._ids, self._rows), start=2):
+        for number, (call_id, row) in enumerate(zip(self._ids, self._rows, strict=False), start=2):
             entry = entries.get(call_id)
             if not entry:
                 continue
@@ -244,7 +244,7 @@ class Sheet:
                 today.isoformat(), shown["Tipo"], e.title[:300], e.link, shown["Plazo"],
                 e.score, shown["Motivo IA"],
                 "", "", "", e.id,
-            ]))  # fmt: skip
+            ], strict=False))  # fmt: skip
             rows.append([row.get(name, "") for name in self._header])
         self._append(rows)
         try:
@@ -287,7 +287,8 @@ class Feedback:
             current, self.skipped = self._sheet.read()
         except FeedbackError as error:
             print(f"Feedback sheet: could not be read, {error}")
-            used = "se usan los últimos comentarios guardados" if self.answers else "se evalúa sin comentarios"
+            saved = "se usan los últimos comentarios guardados"
+            used = saved if self.answers else "se evalúa sin comentarios"
             self.problems.append(f"No se pudo leer la hoja de comentarios: {used}.")
             return
         # A deleted row is forgotten as an example, but its id stays so that it isn't added again.

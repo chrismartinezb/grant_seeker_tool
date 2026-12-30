@@ -54,7 +54,7 @@ class Google:
                         row.insert(at, "")
                 if "updateCells" in request:
                     at = request["updateCells"]["start"]["columnIndex"]
-                    for row, new in zip(self.rows, request["updateCells"]["rows"]):
+                    for row, new in zip(self.rows, request["updateCells"]["rows"], strict=False):
                         row[at] = new["values"][0]["userEnteredValue"]["stringValue"]
         elif method == "GET":
             data = {"sheets": [{"properties": {"sheetId": 7}}]}

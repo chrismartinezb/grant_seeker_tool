@@ -8,6 +8,7 @@ import csv
 from dataclasses import astuple, dataclass, fields
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from .models import Call
 from .scoring import MAX_UNREAD, Verdict
@@ -55,7 +56,8 @@ class History:
             with self._calls.open(encoding="utf-8", newline="") as file:
                 for row in csv.DictReader(file):
                     numbers = {"score": int(row["score"]), "promise": int(row.get("promise") or 0)}
-                    entry = Entry(**(row | numbers))
+                    values: dict[str, Any] = row | numbers
+                    entry = Entry(**values)
                     self.entries[entry.id] = entry
         if self._digest.exists():
             self.last_digest = date.fromisoformat(self._digest.read_text(encoding="utf-8").strip())
