@@ -126,6 +126,7 @@ def grade_all(
     ``calls`` maps each id to its Call and date. The results keep the
     order of ``reasons``.
     """
+
     def one(item: tuple[str, str]) -> Graded:
         """Grade one (call id, reason) pair."""
         call_id, reason = item

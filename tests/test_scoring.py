@@ -16,6 +16,7 @@ def test_rules_cover_the_new_cases():
 
 def test_score_all_keeps_order_and_reports_each_outcome(monkeypatch):
     """Check the outcomes of good, unusable and failed calls."""
+
     def score(client, budget, profile, found, today, feedback=""):
         if found.id == "eu:1":
             return scoring.Verdict(score=9, reason="a")
@@ -58,6 +59,7 @@ def test_score_all_retries_after_waiting_for_another_call_to_finish(monkeypatch)
 
 def test_score_all_does_not_deadlock_when_every_worker_hits_the_limit_at_once(monkeypatch):
     """Check that the workers all give up instead of waiting."""
+
     def always_limited(client, budget, profile, found, today, feedback=""):
         raise LimitReached("x")
 

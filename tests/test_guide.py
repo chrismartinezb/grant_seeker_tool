@@ -160,9 +160,7 @@ def test_long_details_are_split_between_sections():
     """Check that long details don't break messages or tags."""
     lines = ["<&" * 120] * 8
     long = Guide(who=lines[:5], how=lines[:6], documents=lines, next_steps=lines[:4])
-    messages = telegram.build_messages(
-        [(call(1), Verdict(score=5, reason="r"))], [], guides={"eu:1": long}
-    )
+    messages = telegram.build_messages([(call(1), Verdict(score=5, reason="r"))], [], guides={"eu:1": long})
     assert len(messages) > 1
     assert all(len(m) <= telegram.MAX_LENGTH for m in messages)
     assert all(m.count("<b>") == m.count("</b>") for m in messages)
@@ -194,6 +192,7 @@ def test_bdns_reads_the_main_document_first_and_admits_gaps(monkeypatch):
 
 def test_a_broken_pdf_does_not_stop_the_digest(monkeypatch):
     """Check that a broken PDF gives no text."""
+
     class Response:
         def __enter__(self):
             return self

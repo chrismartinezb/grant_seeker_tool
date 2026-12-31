@@ -36,8 +36,7 @@ TOPICS = [
     "sensibilización ambiental de asociaciones",
     "fundaciones privadas españolas que financian cultura, participación o transformación social "
     "sobre vivienda, desigualdad o mundo rural",
-    "premios y ayudas privadas en España para creadores de contenido, divulgadores o periodistas "
-    "ambientales",
+    "premios y ayudas privadas en España para creadores de contenido, divulgadores o periodistas ambientales",
     "European foundations that fund climate storytelling, climate communication or narrative change",
     "private funds for impact documentaries, non-fiction series or podcasts open to producers in Spain",
     "private foundations in Europe that fund media literacy and work against disinformation",
@@ -177,9 +176,7 @@ class Funders:
         links = [p.link for p in PAGES] + [f.link for f in private_funders.FUNDERS]
         return {webpage.host(link) for link in links + [row.link for row in self.rows]}
 
-    def search(
-        self, client: anthropic.Anthropic, budget: Budget, profile: str, today: date
-    ) -> list[str]:
+    def search(self, client: anthropic.Anthropic, budget: Budget, profile: str, today: date) -> list[str]:
         """Add new suggestions, and return what went wrong.
 
         The web searches use only TOPICS. The profile is used
@@ -224,12 +221,9 @@ class Funders:
             problems.append("No se pudieron elegir las fundaciones nuevas; se buscará otra vez.")
             self.last_search, chosen = None, []
         for candidate, why in chosen:
-            self.rows.append(
-                Suggestion("", candidate.name, candidate.link, why, today.isoformat())
-            )
+            self.rows.append(Suggestion("", candidate.name, candidate.link, why, today.isoformat()))
         print(
-            f"Funder search: {done} topics, {len(new)} new, "
-            f"{len(readable)} readable, {len(chosen)} suggested"
+            f"Funder search: {done} topics, {len(new)} new, {len(readable)} readable, {len(chosen)} suggested"
         )
         return problems
 
@@ -306,8 +300,7 @@ def choose(
     used.
     """
     listed = "\n\n".join(
-        f'<funder number="{number}">\n{candidate.name}\n'
-        f"{text[:EXCERPT].replace('</funder', '')}\n</funder>"
+        f'<funder number="{number}">\n{candidate.name}\n{text[:EXCERPT].replace("</funder", "")}\n</funder>'
         for number, (candidate, text) in enumerate(candidates, 1)
     )
     try:

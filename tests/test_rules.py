@@ -103,6 +103,7 @@ def test_only_promising_calls_are_read_the_best_first(tmp_path, monkeypatch):
 @pytest.mark.parametrize("answer", [None, KeyError("x")])
 def test_rules_that_could_not_be_read_are_tried_again(tmp_path, monkeypatch, answer):
     """Check that a failed reading is left for next time."""
+
     def ask(*_):
         if answer:
             raise answer

@@ -222,7 +222,7 @@ def main() -> None:
     if args.judge and not args.models:
         parser.error("--judge needs at least one model")
 
-    budget = Budget(args.max_usd)
+    budget = Budget(args.max_usd, fallback=False)  # never mix models in one result
     try:
         evaluate(args, budget)
     except LimitReached as error:

@@ -34,6 +34,7 @@ def test_status_depends_only_on_confirmation():
 @pytest.fixture
 def listed(monkeypatch):
     """Return a function that lists a single funder."""
+
     def add(**overrides):
         funder = make_funder(**overrides)
         monkeypatch.setattr(pf, "FUNDERS", [funder])

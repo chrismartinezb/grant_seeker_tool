@@ -214,9 +214,7 @@ FUNDERS: list[Funder] = [
             "Información del proyecto",
             "Presupuesto detallado con su plantilla",
         ),
-        limits=(
-            "Hay una segunda ronda hasta el 10 de junio de 2027, 13:00 (hora de Bruselas)",
-        ),
+        limits=("Hay una segunda ronda hasta el 10 de junio de 2027, 13:00 (hora de Bruselas)",),
     ),
 ]
 

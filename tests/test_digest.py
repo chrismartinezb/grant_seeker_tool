@@ -118,6 +118,7 @@ def test_bdns_waits_longer_before_retrying_after_a_rate_limit(monkeypatch):
 
 def test_bdns_get_gives_up_after_one_retry(monkeypatch):
     """Check that a lasting connection error is raised."""
+
     def always_fails(url, params, timeout):
         raise requests.ConnectionError
 
@@ -175,6 +176,7 @@ def test_fetch_open_calls_fetches_details_concurrently_and_filters(monkeypatch):
 
 def test_eu_uses_next_deadline_and_drops_past_calls():
     """Check which cut-off date an EU call gets."""
+
     def result(*dates):
         return {"metadata": {"identifier": ["LIFE-X"], "title": ["T"], "deadlineDate": list(dates)}}
 
@@ -186,12 +188,18 @@ def test_eu_uses_next_deadline_and_drops_past_calls():
 
 def test_eu_falls_back_to_the_call_title():
     """Check the title of a topic that only repeats its identifier."""
-    metadata = {"identifier": ["X"], "title": ["X"], "callTitle": ["Real title"], "deadlineDate": ["2027-01-01"]}
+    metadata = {
+        "identifier": ["X"],
+        "title": ["X"],
+        "callTitle": ["Real title"],
+        "deadlineDate": ["2027-01-01"],
+    }
     assert eu.to_call({"metadata": metadata}, TODAY).title == "Real title"
 
 
 def test_horizon_calls_are_dropped_before_scoring(monkeypatch):
     """Check that DROP_HORIZON controls Horizon topics."""
+
     def result(type_of_action):
         return {
             "metadata": {
@@ -272,11 +280,21 @@ def test_pass_through_call_drops_missing_reference_and_past_deadlines():
 
 def test_fetch_pass_through_grants_dedupes_by_reference_and_filters_seen(monkeypatch):
     """Check that each grant comes once and seen ones don't."""
+
     def fake_search():
         return [
-            {"metadata": {"REFERENCE": ["R1"], "callTitle": ["A"], "deadlineDate": ["2027-01-01"]}, "url": "u1"},
-            {"metadata": {"REFERENCE": ["R1"], "callTitle": ["A again"], "deadlineDate": ["2027-01-01"]}, "url": "u1"},
-            {"metadata": {"REFERENCE": ["R2"], "callTitle": ["B"], "deadlineDate": ["2027-01-01"]}, "url": "u2"},
+            {
+                "metadata": {"REFERENCE": ["R1"], "callTitle": ["A"], "deadlineDate": ["2027-01-01"]},
+                "url": "u1",
+            },
+            {
+                "metadata": {"REFERENCE": ["R1"], "callTitle": ["A again"], "deadlineDate": ["2027-01-01"]},
+                "url": "u1",
+            },
+            {
+                "metadata": {"REFERENCE": ["R2"], "callTitle": ["B"], "deadlineDate": ["2027-01-01"]},
+                "url": "u2",
+            },
         ]
 
     monkeypatch.setattr(eu, "search_pass_through", fake_search)
@@ -294,9 +312,9 @@ def test_messages_are_escaped_ranked_and_split():
     assert messages[0].index("5/5") < messages[0].index("https://")
 
 
-
 def test_telegram_errors_never_contain_the_token(monkeypatch):
     """Check that a failed send can't leak the bot's token."""
+
     def fail(url, **_):
         raise requests.ConnectionError(f"failed: {url}")
 
@@ -341,10 +359,20 @@ def run(monkeypatch, tmp_path):
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ORG_PROFILE", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(name, "x")
     monkeypatch.setattr(
-        cli, "SOURCES",
-        {"BDNS": broken, "UE": lambda today, seen, who: [c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen]},
+        cli,
+        "SOURCES",
+        {
+            "BDNS": broken,
+            "UE": lambda today, seen, who: [
+                c for c in (call(1, "PRIVATE"), call(2), call(3)) if c.id not in seen
+            ],
+        },
     )
-    verdicts = {"eu:1": Verdict(score=5, reason="encaja"), "eu:2": Verdict(score=1, reason="no"), "eu:3": None}
+    verdicts = {
+        "eu:1": Verdict(score=5, reason="encaja"),
+        "eu:2": Verdict(score=1, reason="no"),
+        "eu:3": None,
+    }
     monkeypatch.setattr(scoring, "score_call", lambda client, budget, profile, c, *_: verdicts[c.id])
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     monkeypatch.setattr(guide.Reader, "read", lambda self, call_id, link="": Official(PAYS))
@@ -477,7 +505,7 @@ def test_time_to_apply_is_counted_from_the_next_digest():
 def test_titles_cannot_become_spreadsheet_formulas(tmp_path):
     """Check that saved titles are safe to open in a spreadsheet."""
     history = History(tmp_path)
-    history.record(call(1, '=HYPERLINK("x")'), Verdict(score=7, reason="a,\n\"b\""), TODAY, "s")
+    history.record(call(1, '=HYPERLINK("x")'), Verdict(score=7, reason='a,\n"b"'), TODAY, "s")
     history.save()
     again = History(tmp_path)
     assert again.entries["eu:1"].title.startswith("'=")
