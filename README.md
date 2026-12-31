@@ -27,8 +27,8 @@ People make every decision. The tool only finds and explains calls.
 - **Small on purpose.** No server, database, vector store or agent framework: a scheduled GitHub
   Actions job, a CSV history and a few Python modules.
 
-**Stack:** Python 3.13 · Claude API with structured outputs (Pydantic) and prompt caching · GitHub
-Actions · Telegram Bot API · Google Sheets API · pypdf · pytest
+**Stack:** Python 3.13 · Claude API with structured outputs (Pydantic) and prompt caching, with
+Gemini as a backup · GitHub Actions · Telegram Bot API · Google Sheets API · pypdf · pytest
 
 ## Architecture
 
@@ -61,6 +61,9 @@ flowchart TB
     history -- 3 or more --> read
     read --> rescore
     rescore --> history
+    backup["Gemini<br/>backup, optional"] -. if Claude fails .-> score
+    backup -. if Claude fails .-> rescore
+    backup -. if Claude fails .-> explain
     history --> due
     due -- yes --> explain
     explain --> check
@@ -91,6 +94,7 @@ flowchart LR
     job <--> data
     job -. "association's copy only" .-> mail
     job --> claude["Claude API"]
+    job -. if Claude fails .-> gemini["Gemini API"]
     job --> chat["Telegram"]
     job <-- short-lived token, no stored key --> sheets["Google Sheets"]
 ```
@@ -146,6 +150,7 @@ changing any of these:
 | `official.py` | Reads the full official text of a call |
 | `guide.py` | Writes the details and verifies the quotes |
 | `usage.py` | Prices and the spending limit |
+| `backup.py` | Gemini, for when Claude can't answer |
 | `state.py`, `timing.py` | History, and what is due when |
 | `editions.py` | Recognises the next edition of a grant that came too late |
 | `feedback.py` | The optional Google Sheet |
@@ -394,13 +399,31 @@ Write `sí` in the `watch` column to watch one. A funder already in the file isn
 The search has a limit of its own, $3.00 a month, set with `MAX_USD_PER_SEARCH`. It is softer than the
 others: the length of the search results isn't known beforehand, so the last search can pass it.
 
+## If Claude is unavailable
+
+Set `GEMINI_API_KEY`, and any request that Claude can't answer, because of an outage or a rejected
+key, goes to `gemini-3.8-flash` instead (`backup.py`). Each request tries Claude first, so it takes
+over again as soon as it works. The message says how many answers came from the backup, and the
+spending limit covers both.
+
+- **It over-sends.** On the 44 labelled calls (31 December 2026, three runs, first score only) it
+  found all 6 worth sending, but only 6 of the 13 it sent were right (precision 46%), mostly
+  because of grants limited to another town or district, or to schools. About $0.61 per 100 calls.
+  Its written details and second score are not evaluated. Repeat with
+  `python -m evals.run --models gemini-3.8-flash`.
+- **Its scores are kept.** Calls scored by the backup aren't scored again when Claude is back.
+- **No web search.** The monthly search for new funders needs Claude.
+- **Data.** The backup receives the profile and the team's comments. Use a paid key: Google may use
+  what is sent on the free tier to improve its products.
+
 ## Keeping private data private
 
 This repository is public, so its code, history, workflow logs and artifacts are too.
 
 - Keys, the chat id and the real profile are GitHub encrypted secrets. `.env` is ignored by git.
 - Logs show counts only, never titles, scores or reasons.
-- The profile is sent to Claude. The team's comments, if used, are too.
+- The profile is sent to Claude, and to Gemini if the backup is set and used. The team's comments, if
+  used, are too.
 - The digest and its history run in a separate private repository. The workflow refuses to run in
   a public one. The history doesn't contain the profile, only a keyed
   fingerprint that shows when the profile or the scoring changed.
@@ -438,6 +461,13 @@ python -m grant_digest --dry-run
 python -m pytest
 ```
 
+The code follows PEP 8 and PEP 257. CI checks it:
+
+```bash
+pip install ruff mypy types-requests
+ruff check . && ruff format --check . && mypy
+```
+
 ## Run it without your computer
 
 1. Create a **private** repository and copy `deploy/digest.yml` to `.github/workflows/digest.yml`
@@ -447,6 +477,7 @@ python -m pytest
 | Secret | What it is |
 |---|---|
 | `ANTHROPIC_API_KEY` | A key from the Claude Console |
+| `GEMINI_API_KEY` | Optional backup, from Google AI Studio |
 | `TELEGRAM_BOT_TOKEN` | From [@BotFather](https://t.me/BotFather) |
 | `TELEGRAM_CHAT_ID` | The chat that receives the digest; add the bot to it first |
 | `ORG_PROFILE` | The association's profile, in the style of `profile.example.md` |

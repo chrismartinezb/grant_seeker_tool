@@ -6,19 +6,24 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import anthropic
 from anthropic.types import Message, ParsedMessage, Usage
 from pydantic import ValidationError
 
-# USD per million tokens (input, output), checked December 2026.
+from . import backup
+
+# USD per million tokens (input, output), checked December 2026. Gemini's are the 2027 prices.
 PRICES = {
     "claude-sonnet-5": (2.00, 10.00),
     "claude-sonnet-5-6": (2.00, 10.00),
     "claude-opus-5-6": (4.00, 20.00),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-fable-5-2": (8.00, 40.00),  # only used by the evaluation
+    "gemini-3.8-flash": (1.50, 7.50),
+    "gemini-4-carbon": (4.00, 20.00),
 }
 
 DEFAULT_LIMIT_USD = 2.50
@@ -39,7 +44,7 @@ def cost(model: str, input_tokens: int, output_tokens: int) -> float:
     return (input_tokens * price_in + output_tokens * price_out) / 1e6
 
 
-def cost_of(model: str, usage: Usage) -> float:
+def cost_of(model: str, usage: Usage | SimpleNamespace) -> float:
     """Return the price in USD of a reply, from its usage.
 
     It includes cached tokens and web searches.
@@ -75,16 +80,19 @@ class Budget:
     see search().
     """
 
-    def __init__(self, limit: float) -> None:
+    def __init__(self, limit: float, fallback: bool = True) -> None:
         """Start an empty budget of ``limit`` USD.
 
-        Raise ValueError unless the limit is a finite number above 0.
+        Raise ValueError unless the limit is a finite number above 0. Without
+        ``fallback``, a request that Claude can't answer is never sent to the backup.
         """
         if not (math.isfinite(limit) and limit > 0):  # comparing with nan never stops
             raise ValueError("the limit must be a number above 0")
         self.limit = limit
         self.spent = 0.0
         self.calls = 0
+        self.fallback = fallback
+        self.backup_calls = 0  # answered by the backup because Claude failed
         self._reserved = 0.0
         self._lock = threading.Lock()
 
@@ -109,8 +117,27 @@ class Budget:
         """Make a structured request within the limit.
 
         The worst-case cost is set aside before the request. Raise
-        LimitReached if it doesn't fit.
+        LimitReached if it doesn't fit. If Claude fails and there is a backup,
+        ask that instead.
         """
+        try:
+            return self._parse(client, model=model, max_tokens=max_tokens, **request)
+        except anthropic.APIError as error:
+            if not (self.fallback and backup.available()):
+                raise
+            try:
+                reply = self._parse(client, model=backup.MODEL, max_tokens=max_tokens, **request)
+            except backup.BackupError as failure:
+                print(failure)  # a status code only
+                raise error from failure  # callers handle Claude's errors
+            with self._lock:
+                self.backup_calls += 1
+            return reply
+
+    def _parse(
+        self, client: anthropic.Anthropic, *, model: str, max_tokens: int, **request
+    ) -> ParsedMessage[Any]:
+        """Send one structured request to the model's own company, within the limit."""
         # A token is at least one byte, so the byte count can't be too low.
         prompt = json.dumps([request["system"], request["messages"]], ensure_ascii=False)
         most = (len(prompt.encode()) + SCHEMA_TOKENS) * CACHE_WRITE
@@ -122,7 +149,11 @@ class Budget:
 
         charge = 0.0
         try:
-            reply = client.messages.parse(model=model, max_tokens=max_tokens, **request)
+            reply: Any  # Gemini's has the same parts as Claude's
+            if model.startswith("gemini-"):
+                reply = backup.parse(model, max_tokens, **request)
+            else:
+                reply = client.messages.parse(model=model, max_tokens=max_tokens, **request)
             charge = cost_of(model, reply.usage)
             return reply
         except ValidationError:

@@ -16,6 +16,7 @@ import anthropic
 import requests
 
 from . import (
+    backup,
     bdns,
     discover,
     editions,
@@ -343,12 +344,20 @@ def explain_and_send(
         guides.save()  # before sending, for the same reason as the history
 
     usage = f"Uso de IA: {budget.calls} consultas, ${budget.spent:.2f} de ${budget.limit:.2f}"
+    backup_calls = budget.backup_calls
     # Not in a dry run, which would pay for the search and then forget what it found.
     if run.monthly and not args.dry_run and funders.search_is_due(today):
         extra = Budget(run.search_limit)
         run.problems += funders.search(run.client, extra, run.who.text, today)
         usage += f". Búsqueda de fundaciones: ${extra.spent:.2f} de ${extra.limit:.2f}"
+        backup_calls += extra.backup_calls
         funders.save()  # before sending, for the same reason as the history
+    if backup_calls:
+        print(f"Claude failed: {backup_calls} requests answered by the backup")
+        run.problems.append(
+            f"Claude no respondió en {backup_calls} consultas y contestó el modelo de reserva "
+            f"({backup.MODEL}), que suele proponer más de lo que debería: revisa con más cuidado."
+        )
     suggestions = funders.unsent() if run.monthly else []
     print(usage)  # amounts only
     footer = "\n".join(filter(None, [team.summary(), usage]))
