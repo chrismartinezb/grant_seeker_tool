@@ -159,7 +159,19 @@ def test_an_older_sheet_gets_the_new_column_and_keeps_what_the_team_wrote(google
     ]
     load(tmp_path).add_new([funder()], TODAY)
     assert google.rows[0] == feedback.COLUMNS
-    assert google.rows[1] == ["2027-01-04", "pública", "A", "l", "p", "4", "m", "no", "papeleo", "Ana", "eu:1"]
+    assert google.rows[1] == [
+        "2027-01-04",
+        "pública",
+        "A",
+        "l",
+        "p",
+        "4",
+        "m",
+        "no",
+        "papeleo",
+        "Ana",
+        "eu:1",
+    ]
     assert [row[1] for row in google.rows[1:]] == ["pública", "pública", "privada"]
     team = load(tmp_path)
     assert (team.answers["eu:1"].decision, team.answers["eu:1"].reason) == ("no", "papeleo")
@@ -292,7 +304,9 @@ class Client:
         """Record the request and return a fixed verdict."""
         self.sent.append(request)
         usage = SimpleNamespace(input_tokens=1, output_tokens=1)
-        return SimpleNamespace(usage=usage, stop_reason="end_turn", parsed_output=Verdict(score=5, reason="ok"))
+        return SimpleNamespace(
+            usage=usage, stop_reason="end_turn", parsed_output=Verdict(score=5, reason="ok")
+        )
 
 
 def test_the_model_sees_the_examples_and_the_budget_counts_them():
@@ -333,7 +347,9 @@ def run(google, monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["grant_digest", "--data", str(tmp_path)])
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ORG_PROFILE", "ANTHROPIC_API_KEY"):
         monkeypatch.setenv(name, "x")
-    monkeypatch.setattr(cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in offered if c.id not in seen]})
+    monkeypatch.setattr(
+        cli, "SOURCES", {"UE": lambda today, seen, who: [c for c in offered if c.id not in seen]}
+    )
     monkeypatch.setattr(scoring, "score_call", score)
     monkeypatch.setattr(telegram, "send", lambda token, chat, messages: sent.extend(messages))
     return offered, scored, sent
@@ -402,8 +418,23 @@ def test_a_rescore_updates_the_ai_columns_and_nothing_else(google, tmp_path):
 
 def test_a_rescore_works_on_a_sheet_made_before_the_kind_column(google, tmp_path):
     """Check new scores on a sheet without "Tipo"."""
-    google.rows = [list(OLD_COLUMNS), ["2027-01-04", "A", "l", "2027-06-30", "6", "viejo", "no", "TEMA", "Ana", "eu:1"]]
+    google.rows = [
+        list(OLD_COLUMNS),
+        ["2027-01-04", "A", "l", "2027-06-30", "6", "viejo", "no", "TEMA", "Ana", "eu:1"],
+    ]
     load(tmp_path).add_new([entry(1, score=2), entry(2)], TODAY)
     row = next(r for r in google.rows if r[-1] == "eu:1")
     assert google.rows[0] == feedback.COLUMNS
-    assert row == ["2027-01-04", "pública", "A", "l", "2027-06-30", "2", "motivo", "no", "TEMA", "Ana", "eu:1"]
+    assert row == [
+        "2027-01-04",
+        "pública",
+        "A",
+        "l",
+        "2027-06-30",
+        "2",
+        "motivo",
+        "no",
+        "TEMA",
+        "Ana",
+        "eu:1",
+    ]

@@ -58,6 +58,7 @@ class Claude:
 @pytest.fixture(autouse=True)
 def web(monkeypatch):
     """Fake page downloads; links with "rota" can't be read."""
+
     def fetch(link):
         if "rota" in link:
             raise webpage.Unreadable

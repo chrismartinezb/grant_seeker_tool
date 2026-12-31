@@ -14,8 +14,7 @@ from .models import Call
 SEARCH_URL = "https://api.tech.ec.europa.eu/search-api/prod/rest/search"
 PUBLIC_KEY = "SEDIA"  # the portal's own public identifier, not a secret
 PUBLIC_PAGE = (
-    "https://ec.europa.eu/info/funding-tenders/opportunities/portal/"
-    "screen/opportunities/topic-details/{}"
+    "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/{}"
 )
 SOURCE = "UE"
 

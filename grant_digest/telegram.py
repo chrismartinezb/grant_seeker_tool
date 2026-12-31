@@ -121,9 +121,7 @@ def _request(token: str, method: str, payload: dict) -> dict:
     # The token is part of the URL, and requests puts URLs in its errors, so
     # errors are replaced ("from None") to keep it out of the public log.
     try:
-        response = requests.post(
-            f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=30
-        )
+        response = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=30)
     except requests.RequestException as error:
         raise TelegramError(f"could not reach Telegram ({type(error).__name__})") from None
     if not response.ok:

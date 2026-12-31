@@ -55,7 +55,11 @@ def gemini(monkeypatch, status=200, finish="STOP"):
         reply.status_code = status
         data = {
             "candidates": [{"finishReason": finish, "content": {"parts": [{"text": '{"score": 4}'}]}}],
-            "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100, "thoughtsTokenCount": 100},
+            "usageMetadata": {
+                "promptTokenCount": 1000,
+                "candidatesTokenCount": 100,
+                "thoughtsTokenCount": 100,
+            },
         }
         reply.json = lambda: data
         return reply

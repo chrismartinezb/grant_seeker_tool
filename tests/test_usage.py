@@ -101,6 +101,9 @@ def test_soonest_deadline_is_scored_first():
 def test_cached_text_is_counted_too():
     """Check the price of cache writes and reads."""
     tokens = SimpleNamespace(
-        input_tokens=0, output_tokens=0, cache_creation_input_tokens=1_000_000, cache_read_input_tokens=1_000_000
+        input_tokens=0,
+        output_tokens=0,
+        cache_creation_input_tokens=1_000_000,
+        cache_read_input_tokens=1_000_000,
     )
     assert usage.cost_of("claude-opus-5-6", tokens) == pytest.approx(4 * 1.25 + 4 * 0.1)

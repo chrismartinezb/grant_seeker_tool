@@ -94,9 +94,7 @@ def beneficiary_codes(applicants: tuple[str, ...]) -> str:
     return ",".join(sorted(codes | {UNSPECIFIED}))
 
 
-def search_ids(
-    today: date, keywords: list[str], applicants: tuple[str, ...] = (ASSOCIATION,)
-) -> list[str]:
+def search_ids(today: date, keywords: list[str], applicants: tuple[str, ...] = (ASSOCIATION,)) -> list[str]:
     """Return the numbers of recent calls that match any search.
 
     Search each keyword and each of FIXED_SEARCHES, for calls received
@@ -159,9 +157,7 @@ def _parse_date(value: str | None) -> date | None:
         return None
 
 
-def rejection_reason(
-    detail: dict, today: date, applicants: tuple[str, ...] = (ASSOCIATION,)
-) -> str | None:
+def rejection_reason(detail: dict, today: date, applicants: tuple[str, ...] = (ASSOCIATION,)) -> str | None:
     """Tell why this call can't be applied for.
 
     Return None if it should be scored.
@@ -179,9 +175,7 @@ def rejection_reason(
     elif not detail.get("abierto") and not detail.get("textFin"):
         return "closed"
 
-    who = " ".join(
-        b.get("descripcion") or "" for b in detail.get("tiposBeneficiarios") or []
-    ).upper()
+    who = " ".join(b.get("descripcion") or "" for b in detail.get("tiposBeneficiarios") or []).upper()
     if who and not any(name in who for kind in applicants for name in KIND_NAMES[kind]):
         return "applicant not eligible"
     if "persona" not in applicants and prefilter.for_individuals(detail.get("descripcion") or ""):
@@ -195,6 +189,7 @@ def to_call(number: str, detail: dict) -> Call:
     If the deadline is only given as text, add the date of its BOCM
     notice when there is one.
     """
+
     def names(key: str) -> str:
         """Join the descriptions of the items listed under ``key``."""
         return ", ".join(x.get("descripcion") or "" for x in detail.get(key) or [])

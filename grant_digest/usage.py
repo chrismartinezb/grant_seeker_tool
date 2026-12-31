@@ -165,9 +165,7 @@ class Budget:
                 self.spent += charge
                 self.calls += charge > 0
 
-    def search(
-        self, client: anthropic.Anthropic, allowance: float, *, model: str, **request
-    ) -> Message:
+    def search(self, client: anthropic.Anthropic, allowance: float, *, model: str, **request) -> Message:
         """Make a request that searches the web.
 
         What it finds is billed too, and has no known limit. So

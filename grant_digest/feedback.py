@@ -400,9 +400,7 @@ class Feedback:
             self._sheet.add(new, today)
         except FeedbackError as error:
             print(f"Feedback sheet: rows could not be added, {error}")
-            self.problems.append(
-                "No se pudieron añadir ayudas a la hoja de comentarios; se reintentará."
-            )
+            self.problems.append("No se pudieron añadir ayudas a la hoja de comentarios; se reintentará.")
             return
         for e in new:
             self.answers[e.id] = Answer(e.id, today.isoformat(), e.title, "", "")

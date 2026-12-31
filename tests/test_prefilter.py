@@ -54,7 +54,11 @@ def test_only_the_headline_is_read_when_a_title_carries_the_description():
     [
         ("PYME Y PERSONAS FÍSICAS QUE DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "empresa"), None),
         ("PERSONAS FÍSICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "persona"), None),
-        ("PERSONAS FÍSICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA", ("asociación", "empresa"), "applicant not eligible"),
+        (
+            "PERSONAS FÍSICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA",
+            ("asociación", "empresa"),
+            "applicant not eligible",
+        ),
         ("GRAN EMPRESA", ("asociación", "empresa", "persona"), "applicant not eligible"),
     ],
 )

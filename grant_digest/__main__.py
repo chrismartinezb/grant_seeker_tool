@@ -84,9 +84,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="grant_digest", description="Check for grants and send what is due."
     )
-    parser.add_argument(
-        "--dry-run", action="store_true", help="print the digest instead of sending it"
-    )
+    parser.add_argument("--dry-run", action="store_true", help="print the digest instead of sending it")
     parser.add_argument(
         "--digest", action="store_true", help="send the monthly digest now, even if it isn't due"
     )
@@ -191,9 +189,7 @@ def fetch_public(run: Run, seen: set[str]) -> list[Call]:
         calls += found
     if failed == len(SOURCES):
         if not run.args.dry_run:
-            telegram.send(
-                run.token, run.chat_id, telegram.build_messages([], run.problems, monthly=False)
-            )
+            telegram.send(run.token, run.chat_id, telegram.build_messages([], run.problems, monthly=False))
         sys.exit("Every source failed.")
     return calls
 
@@ -209,18 +205,12 @@ def collect(run: Run, funders: discover.Funders) -> list[Call]:
     if run.history.entries and not seen:
         print("The profile or the scoring changed: every open call is checked again")
         when = "" if run.monthly else " Lo que encaje llegará en el próximo resumen mensual."
-        run.problems.append(
-            f"El perfil o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}"
-        )
+        run.problems.append(f"El perfil o la forma de evaluar ha cambiado: se revisa todo de nuevo.{when}")
     calls = fetch_public(run, seen)
 
     # Pages that can't be opened or read yet are mentioned in the monthly digest only.
     watch = pages.Watch(run.args.data)
-    found = [
-        c
-        for c in watch.check(run.client, run.budget, funders.pages(), run.today)
-        if c.id not in seen
-    ]
+    found = [c for c in watch.check(run.client, run.budget, funders.pages(), run.today) if c.id not in seen]
     print(f"{pages.SOURCE}: {len(found)} new open calls")
     calls += found
     if run.monthly:

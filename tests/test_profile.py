@@ -78,7 +78,9 @@ def test_changing_the_words_outside_the_profile_scores_only_the_new_calls(run): 
 
 def test_the_filters_are_read_from_the_profile():
     """Check the title filters and the minimum amount."""
-    saved = profile.read("P\n\nDescartar si el título dice: fiestas patronales, cortos\nImporte mínimo: 3.000 €")
+    saved = profile.read(
+        "P\n\nDescartar si el título dice: fiestas patronales, cortos\nImporte mínimo: 3.000 €"
+    )
     assert (saved.text, saved.unwanted, saved.minimum) == ("P", ("fiestas patronales", "cortos"), 3000)
     with pytest.raises(ValueError):
         profile.read("P\nImporte mínimo: poco")
